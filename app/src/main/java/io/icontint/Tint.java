@@ -256,7 +256,7 @@ public final class Tint {
             // 1. Saturated BRIGHT GRADIENT background + distinct white glyph (e.g. Instagram):
             //    Strictly require a real luminance gradient along the border so uniform colored icons
             //    with multi-color badges (like Lidl Plus on uniform blue) keep all colored inner parts.
-            boolean hasGradientBorder = (borderLumP90 - borderLumP10) >= 38 && borderLumP90 >= 145;
+            boolean hasGradientBorder = (borderLumP90 - borderLumP10) >= 38 && borderLumP90 >= 100;
             boolean hasWhiteGlyph = (whiteRatio >= 0.015 && whiteRatio < 0.36);
             boolean coloredBorder = (borderAvgSat >= 90 && borderWhitenessP90 < 185);
             whiteGlyphOnGradient = hasGradientBorder && hasWhiteGlyph && coloredBorder;
@@ -410,6 +410,91 @@ public final class Tint {
                 px[i] = (a << 24) | mix(dark, tint, outL);
             }
         }
+    }
+
+    /**
+     * Safety pass over an already tinted glyph layer: if it came out as a bright plate with
+     * dark details (white squircle with black text), flips it to a tinted glyph on a dark plate.
+     * Works on the output, so it does not matter which drawable path produced the layer.
+     * Holes enclosed by the plate become the glyph; transparency connected to the edge stays.
+     *
+     * @return true if the layer was flipped
+     */
+    public static boolean fixBrightPlate(int[] px, int width, int height, int dark, int tint,
+                                         boolean adaptiveLayer, boolean transparentPlate) {
+        int darkL = lum(0xFF000000 | dark);
+        int range = lum(0xFF000000 | tint) - darkL;
+        if (range < 40 || px.length != width * height) return false;
+
+        int ix = adaptiveLayer ? width / 6 : 0;
+        int iy = adaptiveLayer ? height / 6 : 0;
+        int band = Math.max(2, Math.min(width - 2 * ix, height - 2 * iy) / 12);
+
+        // t: how far each pixel sits on the dark -> tint axis, transparency counting as dark
+        int[] t = new int[px.length];
+        long all = 0, bright = 0, edgeAll = 0, edgeBright = 0;
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int i = y * width + x;
+                int a = px[i] >>> 24;
+                t[i] = clamp255((lum(px[i]) - darkL) * 255 / range) * a / 255;
+                if (x < ix || x >= width - ix || y < iy || y >= height - iy) continue;
+                boolean isBright = t[i] >= 150;
+                all++;
+                if (isBright) bright++;
+                if (x < ix + band || x >= width - ix - band
+                        || y < iy + band || y >= height - iy - band) {
+                    edgeAll++;
+                    if (isBright) edgeBright++;
+                }
+            }
+        }
+        // A plate reaches the edges. Big round logos (Telegram) do not, so they stay as is.
+        if (all == 0 || bright * 100 < all * 50 || edgeBright * 100 < edgeAll * 60) return false;
+
+        boolean[] outside = floodOutside(px, width, height);
+        for (int i = 0; i < px.length; i++) {
+            if (outside[i]) {
+                px[i] = 0;
+                continue;
+            }
+            int outL = 255 - t[i];
+            // enclosed holes turn opaque, plate edges keep their alpha
+            int a = Math.max(px[i] >>> 24, outL);
+            if (transparentPlate) {
+                int cut = (a * smoothCutout(outL)) / 255;
+                px[i] = cut == 0 ? 0 : (cut << 24) | mix(dark, tint, 115 + (outL * 140) / 255);
+            } else {
+                px[i] = (a << 24) | mix(dark, tint, outL);
+            }
+        }
+        return true;
+    }
+
+    /** Marks the mostly transparent pixels that are connected to the image edge. */
+    private static boolean[] floodOutside(int[] px, int width, int height) {
+        boolean[] seen = new boolean[px.length];
+        int[] stack = new int[px.length];
+        int n = 0;
+        for (int i = 0; i < px.length; i++) {
+            int x = i % width, y = i / width;
+            if ((x == 0 || y == 0 || x == width - 1 || y == height - 1) && (px[i] >>> 24) < 128) {
+                seen[i] = true;
+                stack[n++] = i;
+            }
+        }
+        while (n > 0) {
+            int i = stack[--n];
+            int x = i % width;
+            int[] next = {x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, i - width, i + width};
+            for (int j : next) {
+                if (j >= 0 && j < px.length && !seen[j] && (px[j] >>> 24) < 128) {
+                    seen[j] = true;
+                    stack[n++] = j;
+                }
+            }
+        }
+        return seen;
     }
 
     /** Standard opaque-plate overload. */

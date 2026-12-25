@@ -42,6 +42,10 @@ public final class TintTest {
         testOriginalColorsWhitePhoneBecomesGreen();
         testOriginalColorsRustBecomesRedOnTransparent();
         testOriginalColorsMulticolorLogoPreserved();
+        testBrightPlateWithHolesFlips();
+        testBrightPlateWithDarkTextFlips();
+        testRoundLogoAndGlyphAreNotFlipped();
+        testSteamLikeGradientKeepsPlateDark();
         System.out.println("ALL " + passed + " TESTS PASSED.");
     }
 
@@ -392,6 +396,62 @@ public final class TintTest {
         Tint.applyOriginalColors(fg, null, n, n, BG, true);
         assertEq(0xFFEA4335, fg[50 * n + 40], "Google red preserved exactly");
         assertEq(0xFF4285F4, fg[50 * n + 65], "Google blue preserved exactly");
+        passed++;
+    }
+
+    /** Monochrome layer drawn as a full white plate with the text cut out (New Yorker, T3). */
+    private static void testBrightPlateWithHolesFlips() {
+        int n = 108;
+        int[] px = new int[n * n];
+        Arrays.fill(px, 0xFFFFFFFF);
+        fillRect(px, n, 36, 44, 72, 64, 0x00000000);
+        assertTrue(Tint.fixBrightPlate(px, n, n, 0, 0xFFFFFF, true, false), "plate must flip");
+        assertEq(0x000000, px[22 * n + 22] & 0xFFFFFF, "plate turns dark");
+        assertEq(0xFFFFFFFF, px[54 * n + 54], "cut-out text turns into the glyph");
+        passed++;
+    }
+
+    private static void testBrightPlateWithDarkTextFlips() {
+        int n = 100;
+        int[] px = new int[n * n];
+        Arrays.fill(px, 0xFFFFFFFF);
+        fillRect(px, n, 0, 0, 6, 6, 0x00000000); // rounded corner stays transparent
+        fillRect(px, n, 25, 40, 75, 60, 0xFF000000);
+        assertTrue(Tint.fixBrightPlate(px, n, n, 0, 0xFFFFFF, false, true), "plate must flip");
+        assertEq(0, px[0], "outside corner stays transparent");
+        assertEq(0, px[20 * n + 20] >>> 24, "glass mode cuts the plate out");
+        assertEq(0xFFFFFFFF, px[50 * n + 50], "dark text turns bright");
+        passed++;
+    }
+
+    private static void testRoundLogoAndGlyphAreNotFlipped() {
+        int n = 100;
+        int[] disc = new int[n * n];
+        for (int y = 0; y < n; y++) {
+            for (int x = 0; x < n; x++) {
+                if ((x - 50) * (x - 50) + (y - 50) * (y - 50) <= 42 * 42) disc[y * n + x] = -1;
+            }
+        }
+        assertFalse(Tint.fixBrightPlate(disc, n, n, 0, 0xFFFFFF, false, false), "round logo kept");
+        int[] glyph = new int[n * n];
+        fillRect(glyph, n, 30, 30, 70, 70, 0xFFFFFFFF);
+        assertFalse(Tint.fixBrightPlate(glyph, n, n, 0, 0xFFFFFF, false, false), "glyph kept");
+        passed++;
+    }
+
+    /** Steam: navy-to-blue vertical gradient with a white logo. */
+    private static void testSteamLikeGradientKeepsPlateDark() {
+        int n = 100;
+        int[] px = new int[n * n];
+        for (int y = 0; y < n; y++) {
+            for (int x = 0; x < n; x++) {
+                px[y * n + x] = 0xFF000000 | Tint.mix(0x111D2E, 0x1A9FFF, y * 255 / (n - 1));
+            }
+        }
+        fillRect(px, n, 35, 35, 65, 65, 0xFFFFFFFF);
+        Tint.apply(px, n, n, 0, 0xFFFFFF, false);
+        assertTrue(Tint.lum(px[95 * n + 50]) < 40, "light end of the gradient stays dark");
+        assertTrue(Tint.lum(px[50 * n + 50]) > 220, "white logo stays bright");
         passed++;
     }
 

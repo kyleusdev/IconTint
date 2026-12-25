@@ -302,6 +302,7 @@ public final class IconTinter {
                 Tint.applyOriginalColors(px, null, renderSize, renderSize, cfg.bg, false);
             } else {
                 Tint.apply(px, renderSize, renderSize, cfg.bg, glyphTint, false, true);
+                Tint.fixBrightPlate(px, renderSize, renderSize, cfg.bg, glyphTint, false, true);
             }
             bmp.setPixels(px, 0, renderSize, 0, 0, renderSize, renderSize);
 
@@ -321,6 +322,7 @@ public final class IconTinter {
             Tint.applyOriginalColors(px, null, renderSize, renderSize, cfg.bg, false);
         } else {
             Tint.apply(px, renderSize, renderSize, cfg.bg, glyphTint, false, false);
+            Tint.fixBrightPlate(px, renderSize, renderSize, cfg.bg, glyphTint, false, false);
         }
         bmp.setPixels(px, 0, renderSize, 0, 0, renderSize, renderSize);
         appendMode(modeOut, "bitmap-" + renderSize);
@@ -379,6 +381,7 @@ public final class IconTinter {
                             Tint.Stats st = Tint.analyze(px, size, size, true);
                             if (!Tint.isFlatOrEmptyForeground(st)) {
                                 Tint.apply(px, size, size, cfg.bg, glyphTint, true, glass);
+                                Tint.fixBrightPlate(px, size, size, cfg.bg, glyphTint, true, glass);
                                 fgBmp.setPixels(px, 0, size, 0, 0, size, size);
                                 if (glass) fgBmp = addFloatingGlyphShadow(fgBmp);
                                 appendMode(modeOut, "adaptive-mono-luma");
@@ -388,6 +391,7 @@ public final class IconTinter {
                             fgBmp.recycle();
                         } else {
                             new Canvas(fgBmp).drawColor(0xFF000000 | glyphTint, PorterDuff.Mode.SRC_IN);
+                            fixBrightPlate(fgBmp, cfg.bg, glyphTint, size, glass);
                             if (glass) fgBmp = addFloatingGlyphShadow(fgBmp);
                             appendMode(modeOut, "adaptive-mono");
                             return new TintedAdaptiveIconDrawable(styledBg,
@@ -416,6 +420,7 @@ public final class IconTinter {
                 Tint.Stats st = Tint.analyze(px, size, size, true);
                 if (Tint.hasVisiblePixels(px) && !Tint.isFlatOrEmptyForeground(st)) {
                     Tint.apply(px, size, size, cfg.bg, glyphTint, true, glass);
+                    Tint.fixBrightPlate(px, size, size, cfg.bg, glyphTint, true, glass);
                     fgBmp.setPixels(px, 0, size, 0, 0, size, size);
                     if (glass) fgBmp = addFloatingGlyphShadow(fgBmp);
                     appendMode(modeOut, glass ? "adaptive-fg-glass" : "adaptive-fg");
@@ -436,6 +441,7 @@ public final class IconTinter {
             return icon;
         }
         Tint.apply(px, size, size, cfg.bg, glyphTint, true, glass);
+        Tint.fixBrightPlate(px, size, size, cfg.bg, glyphTint, true, glass);
         compBmp.setPixels(px, 0, size, 0, 0, size, size);
         if (glass) compBmp = addFloatingGlyphShadow(compBmp);
         appendMode(modeOut, "adaptive-composite");
@@ -501,6 +507,14 @@ public final class IconTinter {
         appendMode(modeOut, glass ? "adaptive-orig-comp-glass" : "adaptive-orig-comp");
         return new TintedAdaptiveIconDrawable(styledBg,
                 new TintedBitmapDrawable(Resources.getSystem(), compBmp), glass);
+    }
+
+    private static void fixBrightPlate(Bitmap b, int bgRgb, int tintRgb, int size, boolean glass) {
+        int[] px = new int[size * size];
+        b.getPixels(px, 0, size, 0, 0, size, size);
+        if (Tint.fixBrightPlate(px, size, size, bgRgb, tintRgb, true, glass)) {
+            b.setPixels(px, 0, size, 0, 0, size, size);
+        }
     }
 
     private static Bitmap embedIntoAdaptiveLayer(Bitmap src, int layerSize, float insetFraction) {

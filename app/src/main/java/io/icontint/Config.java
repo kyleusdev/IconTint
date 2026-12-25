@@ -159,7 +159,7 @@ public final class Config {
             this.style = style;
             this.opacityPct = opacityPct;
             this.rimPct = rimPct;
-            this.signature = "v7|" + (enabled ? "1" : "0")
+            this.signature = "v8|" + (enabled ? "1" : "0")
                     + "|" + colorMode
                     + "|" + style
                     + "|" + opacityPct
