@@ -31,6 +31,7 @@ public final class TintTest {
         testFaceitOrangePlateWithBlackArrowInverts();
         testCameraGrayPlateWithDarkCameraInverts();
         testLidlPlusPreservesYellowBadgeAndLogo();
+        testSamsungNotesOrangeWithWhitePencilAndDarkTipDoesNotInvert();
         testInstagramGradientHasZeroYellowCornerBleed();
         testDmPastelBackgroundWithColoredSwooshInvertsCleanly();
         testTinyLogoLessThanThreePercentSurvives();
@@ -223,6 +224,22 @@ public final class TintTest {
         assertEq(BG, px[4 * n + 4] & 0xFFFFFF, "Lidl blue background becomes #1C1C1E");
         assertTrue(Tint.lum(px[20 * n + 50]) >= 200, "Lidl yellow square stays bright (not erased!)");
         assertTrue(Tint.lum(px[78 * n + 50]) >= 240, "Lidl white Plus stays bright");
+        passed++;
+    }
+
+    /** Regression for Samsung Notes: bright orange bg (lum~158) + big white pencil + tiny dark tip must NOT invert! */
+    private static void testSamsungNotesOrangeWithWhitePencilAndDarkTipDoesNotInvert() {
+        int n = 100;
+        int[] px = new int[n * n];
+        Arrays.fill(px, 0xFFFF8C3B); // bright Samsung Notes orange (lum ~ 158)
+        fillRect(px, n, 30, 30, 75, 70, 0xFFFFFFFF); // big white diagonal pencil (~18% area)
+        fillRect(px, n, 26, 70, 34, 78, 0xFF181818); // tiny dark pencil tip (~0.6% area)
+
+        Tint.Stats s = Tint.analyze(px, n, n, false);
+        assertFalse(s.invert, "Samsung Notes with big white pencil and tiny dark tip must NOT invert");
+        Tint.apply(px, n, n, BG, 0xFFFFFF, false);
+        assertEq(BG, px[5 * n + 5] & 0xFFFFFF, "Samsung Notes orange bg drops to #1C1C1E");
+        assertEq(0xFFFFFF, px[50 * n + 50] & 0xFFFFFF, "Samsung Notes white pencil stays bright white");
         passed++;
     }
 

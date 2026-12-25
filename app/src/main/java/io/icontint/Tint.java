@@ -267,12 +267,25 @@ public final class Tint {
                 // Large white or bright pastel background with dark glyph (e.g. dm, white-plate banks).
                 invert = true;
             } else if (borderLum >= 0) {
-                // Universal polarity rule for solid-plate icons:
-                // If the outer background (`borderLum`) sits on the BRIGHTER half of the icon's luminance
-                // range (e.g. Rust+ red/black, Faceit orange/black, Camera gray/dark, Rossmann, white plates),
-                // INVERT so the background ALWAYS maps to dark/glass and the logo maps to bright tint!
-                int mid = (pLo + pHi) / 2;
-                invert = (borderLum > mid) || (borderLum >= 205);
+                // Area-weighted polarity rule for solid-plate icons:
+                // Compare how much of the inner icon is significantly BRIGHTER vs DARKER than `borderLum`.
+                // This prevents a tiny 1% dark accent (like Samsung Notes's black pencil tip on orange bg
+                // with a big white pencil) from falsely inverting the whole icon, while reliably inverting
+                // Rust+ (red bg + black logo), Faceit (orange bg + black arrow), Camera, Rossmann, and Snapchat!
+                long brighterWeight = 0;
+                long darkerWeight = 0;
+                int hiThresh = Math.min(255, borderLum + 26);
+                int loThresh = Math.max(0, borderLum - 26);
+                for (int lv = hiThresh; lv < 256; lv++) brighterWeight += hist[lv];
+                for (int lv = 0; lv <= loThresh; lv++) darkerWeight += hist[lv];
+
+                if (borderLum >= 205) {
+                    invert = true;
+                } else if (brighterWeight > 0 || darkerWeight > 0) {
+                    invert = darkerWeight > brighterWeight;
+                } else {
+                    invert = avgLum > 153.0;
+                }
             } else {
                 invert = avgLum > 153.0;
             }
