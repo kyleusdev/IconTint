@@ -52,15 +52,17 @@ public final class IconTinter {
      */
     public static final class TintedAdaptiveIconDrawable extends AdaptiveIconDrawable implements TintedMarker {
         private final boolean mTranslucentGlass;
-        private final Path mFallbackClip = new Path();
-        private final Paint mMaskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path mSquircleMask = new Path();
+        private final Path mClearCorners = new Path();
+        private final Paint mClearPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int mLastMaskW = -1;
+        private int mLastMaskH = -1;
 
         public TintedAdaptiveIconDrawable(Drawable bg, Drawable fg, boolean translucentGlass) {
             super(bg, fg);
             mTranslucentGlass = translucentGlass;
-            mMaskPaint.setStyle(Paint.Style.FILL);
-            mMaskPaint.setColor(0xFFFFFFFF);
-            mMaskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+            mClearPaint.setStyle(Paint.Style.FILL);
+            mClearPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
         }
 
         public TintedAdaptiveIconDrawable(Drawable bg, Drawable fg) {
@@ -77,6 +79,17 @@ public final class IconTinter {
             int w = b.width();
             int h = b.height();
             if (w <= 0 || h <= 0) return;
+
+            if (w != mLastMaskW || h != mLastMaskH) {
+                // Exact same squircle contour that GlassBackgroundDrawable uses for its Fresnel rim
+                // so the outer cut and the glowing glass rim align to the sub-pixel with zero square corners!
+                GlassBackgroundDrawable.buildSquirclePath(mSquircleMask, 0f, 0f, w, h);
+                mClearCorners.reset();
+                mClearCorners.addRect(-2f, -2f, w + 2f, h + 2f, Path.Direction.CW);
+                mClearCorners.op(mSquircleMask, Path.Op.DIFFERENCE);
+                mLastMaskW = w;
+                mLastMaskH = h;
+            }
 
             int save = canvas.saveLayer(b.left, b.top, b.right, b.bottom, null);
             canvas.translate(b.left, b.top);
@@ -95,14 +108,9 @@ public final class IconTinter {
                 fg.draw(canvas);
             }
 
-            // Smooth anti-aliased squircle mask matching One UI Home's native icon shape
-            Path mask = getIconMask();
-            if (mask != null && !mask.isEmpty()) {
-                canvas.drawPath(mask, mMaskPaint);
-            } else {
-                GlassBackgroundDrawable.buildSquirclePath(mFallbackClip, 0f, 0f, w, h);
-                canvas.drawPath(mFallbackClip, mMaskPaint);
-            }
+            // Anti-aliased CLEAR of the 4 outer corner spandrels outside the squircle
+            // (unlike drawPath+DST_IN, this reliably erases pixels outside the path on all Skia backends).
+            canvas.drawPath(mClearCorners, mClearPaint);
             canvas.restoreToCount(save);
         }
 
