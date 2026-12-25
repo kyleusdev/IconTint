@@ -46,6 +46,9 @@ public final class TintTest {
         testBrightPlateWithDarkTextFlips();
         testRoundLogoAndGlyphAreNotFlipped();
         testSteamLikeGradientKeepsPlateDark();
+        testPlateSeparatorHandlesSmoothGradientPlate();
+        testLooksLikePlateDetectsTranslucentBackdrop();
+        testLostDetailDetectsCollapsedMonoLayer();
         System.out.println("ALL " + passed + " TESTS PASSED.");
     }
 
@@ -452,6 +455,55 @@ public final class TintTest {
         Tint.apply(px, n, n, 0, 0xFFFFFF, false);
         assertTrue(Tint.lum(px[95 * n + 50]) < 40, "light end of the gradient stays dark");
         assertTrue(Tint.lum(px[50 * n + 50]) > 220, "white logo stays bright");
+        passed++;
+    }
+
+    /** Verifies PlateSeparator cleanly lifts a monochrome logo off a smooth vertical light-to-dark gradient. */
+    private static void testPlateSeparatorHandlesSmoothGradientPlate() {
+        int n = 100;
+        int[] px = new int[n * n];
+        for (int y = 0; y < n; y++) {
+            int col = Tint.mix(0xE8E8EC, 0x484850, (y * 255) / (n - 1));
+            for (int x = 0; x < n; x++) {
+                px[y * n + x] = 0xFF000000 | col;
+            }
+        }
+        fillRect(px, n, 34, 34, 66, 66, 0xFF0A84FF); // distinct blue center glyph
+        Tint.apply(px, n, n, BG, 0xFFFFFF, false, false);
+        assertEq(BG, px[6 * n + 50] & 0xFFFFFF, "top light gradient edge drops to dark bg");
+        assertEq(BG, px[94 * n + 50] & 0xFFFFFF, "bottom dark gradient edge drops to dark bg");
+        assertTrue(Tint.lum(px[50 * n + 50]) > 220, "center glyph pops bright");
+        passed++;
+    }
+
+    /** Verifies looksLikePlate catches translucent plate-like monochrome layers. */
+    private static void testLooksLikePlateDetectsTranslucentBackdrop() {
+        int n = 108;
+        int[] plate = new int[n * n];
+        Arrays.fill(plate, 0x90FFFFFF); // translucent full-bleed plate
+        assertTrue(Tint.looksLikePlate(plate, n, n), "translucent plate must be detected");
+
+        int[] normal = new int[n * n];
+        fillRect(normal, n, 36, 36, 72, 72, 0xFFFFFFFF);
+        assertFalse(Tint.looksLikePlate(normal, n, n), "opaque center glyph is not a translucent plate");
+        passed++;
+    }
+
+    /** Verifies lostDetail flags a flat bright blob when the original composite had rich detail. */
+    private static void testLostDetailDetectsCollapsedMonoLayer() {
+        int n = 108;
+        int[] tinted = new int[n * n];
+        int[] composite = new int[n * n];
+        // Tinted collapsed whole inner area to flat bright white
+        fillRect(tinted, n, 24, 24, 84, 84, 0xFFFFFFFF);
+        // Composite actually had strong dark + bright internal structure
+        fillRect(composite, n, 24, 24, 84, 84, 0xFF202020);
+        fillRect(composite, n, 38, 38, 70, 70, 0xFFF0F0F0);
+        assertTrue(Tint.lostDetail(tinted, composite, n, n, 0xFFFFFF), "collapsed detail must be detected");
+
+        // Uniform composite inside the same bright region -> no detail lost
+        Arrays.fill(composite, 0xFFE8E8E8);
+        assertFalse(Tint.lostDetail(tinted, composite, n, n, 0xFFFFFF), "uniform glyph did not lose detail");
         passed++;
     }
 

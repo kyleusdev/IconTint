@@ -320,6 +320,9 @@ public final class Tint {
             applyWhiteGlyphSeparation(px, s, dark, tint, transparentPlate);
             return;
         }
+        if (PlateSeparator.apply(px, width, height, dark, tint, adaptiveLayer, transparentPlate)) {
+            return;
+        }
 
         int lo, hi;
         if (s.solidBackground) {
@@ -471,6 +474,84 @@ public final class Tint {
         return true;
     }
 
+    /**
+     * Detects semi-transparent plate-like monochrome layers (e.g. a soft translucent backdrop
+     * covering the border) so IconTinter skips them in favor of the richer foreground layer.
+     */
+    public static boolean looksLikePlate(int[] px, int width, int height) {
+        int ix = width / 6;
+        int iy = height / 6;
+        int band = Math.max(2, (width - ix * 2) / 12);
+
+        long visible = 0;
+        long semi = 0;
+        for (int y = iy; y < height - iy; y++) {
+            int row = y * width;
+            for (int x = ix; x < width - ix; x++) {
+                int a = px[row + x] >>> 24;
+                if (a >= 24) {
+                    visible++;
+                    if (a < 232) semi++;
+                }
+            }
+        }
+        if (semi * 100L < visible * 15L) {
+            return false;
+        }
+
+        long edgeAll = 0;
+        long edgeVis = 0;
+        for (int y = iy; y < height - iy; y++) {
+            int row = y * width;
+            for (int x = ix; x < width - ix; x++) {
+                if (x < ix + band || x >= width - ix - band
+                        || y < iy + band || y >= height - iy - band) {
+                    edgeAll++;
+                    if ((px[row + x] >>> 24) >= 64) edgeVis++;
+                }
+            }
+        }
+        return edgeAll > 0 && edgeVis * 100L >= edgeAll * 55L;
+    }
+
+    /**
+     * Checks whether a tinted layer collapsed a wide-contrast region of the original composite
+     * into a large flat bright area (>= 25% of viewport), indicating lost inner detail.
+     */
+    public static boolean lostDetail(int[] tinted, int[] composite, int width, int height, int tintRgb) {
+        int ix = width / 6;
+        int iy = height / 6;
+        int brightThresh = (lum(0xFF000000 | tintRgb) * 3) / 4;
+        int[] compHist = new int[256];
+        int count = 0;
+
+        for (int y = iy; y < height - iy; y++) {
+            int row = y * width;
+            for (int x = ix; x < width - ix; x++) {
+                int i = row + x;
+                if ((tinted[i] >>> 24) >= 200 && lum(tinted[i]) >= brightThresh) {
+                    compHist[lum(composite[i])]++;
+                    count++;
+                }
+            }
+        }
+
+        int vpArea = (width - ix * 2) * (height - iy * 2);
+        if (count * 4 < vpArea) {
+            return false;
+        }
+        long[] h = histogram(compHist);
+        return percentile(h, count, 0.95) - percentile(h, count, 0.05) >= 40;
+    }
+
+    private static long[] histogram(int[] counts) {
+        long[] out = new long[counts.length];
+        for (int i = 0; i < counts.length; i++) {
+            out[i] = counts[i];
+        }
+        return out;
+    }
+
     /** Marks the mostly transparent pixels that are connected to the image edge. */
     private static boolean[] floodOutside(int[] px, int width, int height) {
         boolean[] seen = new boolean[px.length];
@@ -513,7 +594,7 @@ public final class Tint {
     }
 
     /** Maps background noise [0..14] to 0 alpha and ramps [14..215] smoothly to 255 alpha. */
-    private static int smoothCutout(int outL) {
+    static int smoothCutout(int outL) {
         if (outL <= 14) return 0;
         if (outL >= 215) return 255;
         return ((outL - 14) * 255) / (215 - 14);

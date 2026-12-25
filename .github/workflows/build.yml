@@ -26,6 +26,7 @@ jobs:
           mkdir -p /tmp/icontint-tests
           javac --release 8 -d /tmp/icontint-tests \
             app/src/main/java/io/icontint/Tint.java \
+            app/src/main/java/io/icontint/PlateSeparator.java \
             tests/TintTest.java
           java -cp /tmp/icontint-tests TintTest
 

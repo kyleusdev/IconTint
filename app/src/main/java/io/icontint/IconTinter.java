@@ -389,13 +389,19 @@ public final class IconTinter {
                                         new TintedBitmapDrawable(Resources.getSystem(), fgBmp), glass);
                             }
                             fgBmp.recycle();
+                        } else if (Tint.looksLikePlate(px, size, size)) {
+                            fgBmp.recycle();
                         } else {
                             new Canvas(fgBmp).drawColor(0xFF000000 | glyphTint, PorterDuff.Mode.SRC_IN);
                             fixBrightPlate(fgBmp, cfg.bg, glyphTint, size, glass);
-                            if (glass) fgBmp = addFloatingGlyphShadow(fgBmp);
-                            appendMode(modeOut, "adaptive-mono");
-                            return new TintedAdaptiveIconDrawable(styledBg,
-                                    new TintedBitmapDrawable(Resources.getSystem(), fgBmp), glass);
+                            fgBmp.getPixels(px, 0, size, 0, 0, size, size);
+                            if (!lostDetail(icon, px, glyphTint, size)) {
+                                if (glass) fgBmp = addFloatingGlyphShadow(fgBmp);
+                                appendMode(modeOut, "adaptive-mono");
+                                return new TintedAdaptiveIconDrawable(styledBg,
+                                        new TintedBitmapDrawable(Resources.getSystem(), fgBmp), glass);
+                            }
+                            fgBmp.recycle();
                         }
                     } else {
                         fgBmp.recycle();
@@ -421,11 +427,13 @@ public final class IconTinter {
                 if (Tint.hasVisiblePixels(px) && !Tint.isFlatOrEmptyForeground(st)) {
                     Tint.apply(px, size, size, cfg.bg, glyphTint, true, glass);
                     Tint.fixBrightPlate(px, size, size, cfg.bg, glyphTint, true, glass);
-                    fgBmp.setPixels(px, 0, size, 0, 0, size, size);
-                    if (glass) fgBmp = addFloatingGlyphShadow(fgBmp);
-                    appendMode(modeOut, glass ? "adaptive-fg-glass" : "adaptive-fg");
-                    return new TintedAdaptiveIconDrawable(styledBg,
-                            new TintedBitmapDrawable(Resources.getSystem(), fgBmp), glass);
+                    if (!lostDetail(icon, px, glyphTint, size)) {
+                        fgBmp.setPixels(px, 0, size, 0, 0, size, size);
+                        if (glass) fgBmp = addFloatingGlyphShadow(fgBmp);
+                        appendMode(modeOut, glass ? "adaptive-fg-glass" : "adaptive-fg");
+                        return new TintedAdaptiveIconDrawable(styledBg,
+                                new TintedBitmapDrawable(Resources.getSystem(), fgBmp), glass);
+                    }
                 }
                 fgBmp.recycle();
             }
@@ -515,6 +523,14 @@ public final class IconTinter {
         if (Tint.fixBrightPlate(px, size, size, bgRgb, tintRgb, true, glass)) {
             b.setPixels(px, 0, size, 0, 0, size, size);
         }
+    }
+
+    private static boolean lostDetail(AdaptiveIconDrawable icon, int[] tinted, int tintRgb, int size) {
+        Bitmap comp = renderCompositeAdaptive(icon, size);
+        int[] compPx = new int[size * size];
+        comp.getPixels(compPx, 0, size, 0, 0, size, size);
+        comp.recycle();
+        return Tint.lostDetail(tinted, compPx, size, size, tintRgb);
     }
 
     private static Bitmap embedIntoAdaptiveLayer(Bitmap src, int layerSize, float insetFraction) {
