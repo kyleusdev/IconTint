@@ -24,11 +24,10 @@ jobs:
       - name: Run unit tests (TintTest)
         run: |
           mkdir -p /tmp/icontint-tests
-          javac --release 8 -cp app/libs/xposed-api-82-stub.jar -d /tmp/icontint-tests \
+          javac --release 8 -d /tmp/icontint-tests \
             app/src/main/java/io/icontint/Tint.java \
-            app/src/main/java/io/icontint/Config.java \
             tests/TintTest.java
-          java -cp /tmp/icontint-tests:app/libs/xposed-api-82-stub.jar TintTest
+          java -cp /tmp/icontint-tests TintTest
 
       - name: Build & sign APK via build.sh
         run: |

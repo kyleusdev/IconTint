@@ -60,6 +60,10 @@ public class Hook implements IXposedHookLoadPackage {
                 + "(ApplicationPackageManager=" + pmCount
                 + ", LauncherActivityInfo=" + laiCount + "); "
                 + "enabled=" + cfg.enabled
+                + " autoWallpaper=" + cfg.autoWallpaper
+                + " style=" + Config.styleToName(cfg.style)
+                + " alpha=" + cfg.opacityPct + "%"
+                + " rim=" + cfg.rimPct + "%"
                 + " color=#" + Tint.formatHex(cfg.tint)
                 + " bg=#" + Tint.formatHex(cfg.bg));
     }
@@ -72,7 +76,8 @@ public class Hook implements IXposedHookLoadPackage {
                 if (!(param.thisObject instanceof Application)) return;
                 sCacheSynced = true;
                 try {
-                    syncLauncherIconCache((Context) param.thisObject);
+                    final Context ctx = (Context) param.thisObject;
+                    onLauncherContextReady(ctx);
                 } catch (Throwable t) {
                     XposedBridge.log("IconTint: cache sync error (non-fatal)");
                     XposedBridge.log(t);
@@ -90,7 +95,7 @@ public class Hook implements IXposedHookLoadPackage {
                         if (sCacheSynced) return;
                         sCacheSynced = true;
                         try {
-                            syncLauncherIconCache((Context) param.thisObject);
+                            onLauncherContextReady((Context) param.thisObject);
                         } catch (Throwable t) {
                             XposedBridge.log("IconTint: cache sync error (non-fatal)");
                             XposedBridge.log(t);
@@ -102,6 +107,25 @@ public class Hook implements IXposedHookLoadPackage {
                 XposedBridge.log(t);
             }
         }
+    }
+
+    private static void onLauncherContextReady(final Context ctx) {
+        Config.attachContext(ctx);
+        syncLauncherIconCache(ctx);
+        WallpaperColorExtractor.registerLiveListener(ctx, new WallpaperColorExtractor.OnAccentChangedListener() {
+            @Override
+            public void onWallpaperAccentChanged(int newAccentRgb) {
+                try {
+                    Config.Snapshot cfg = Config.readForHook();
+                    if (!cfg.enabled || !cfg.autoWallpaper) return;
+                    XposedBridge.log("IconTint: wallpaper changed -> auto accent #"
+                            + Tint.formatHex(newAccentRgb) + ", invalidating icon cache");
+                    syncLauncherIconCache(ctx);
+                } catch (Throwable t) {
+                    XposedBridge.log(t);
+                }
+            }
+        });
     }
 
     /**
@@ -248,7 +272,7 @@ public class Hook implements IXposedHookLoadPackage {
                             }
 
                             StringBuilder mode = new StringBuilder();
-                            Drawable tinted = IconTinter.tint(src, cfg.bg, cfg.tint, IconTinter.DEFAULT_SIZE, mode);
+                            Drawable tinted = IconTinter.tint(src, cfg, IconTinter.DEFAULT_SIZE, mode);
                             if (tinted != null && tinted != src) {
                                 param.setResult(tinted);
                                 if (SEEN_METHODS.add(label)) {

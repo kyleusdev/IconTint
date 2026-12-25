@@ -2,6 +2,7 @@ package io.icontint;
 
 import android.content.res.Resources;
 import android.graphics.Bitmap;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
@@ -104,18 +105,16 @@ public final class IconTinter {
         return false;
     }
 
-    /**
-     * Tints any Drawable into iPhone-style dark background + colored glyph.
-     * Never throws; returns original `src` on unexpected failures.
-     */
-    public static Drawable tint(Drawable src, int bgRgb, int tintRgb, int targetSize, StringBuilder modeOut) {
-        if (src == null || src instanceof TintedMarker) return src;
-        int bg = bgRgb & 0xFFFFFF;
-        int tint = tintRgb & 0xFFFFFF;
+    /** Full config-aware tint entrypoint supporting both Dark and Liquid Glass styles. */
+    public static Drawable tint(Drawable src, Config.Snapshot cfg, int targetSize, StringBuilder modeOut) {
+        if (src == null || cfg == null || src instanceof TintedMarker) return src;
         int size = targetSize > 0 ? targetSize : DEFAULT_SIZE;
+        int glyphTint = (cfg.style == Config.STYLE_GLASS_TINTED)
+                ? Tint.luminousGlyphForGlass(cfg.tint)
+                : cfg.tint;
 
         if (Build.VERSION.SDK_INT >= 26 && src instanceof AdaptiveIconDrawable) {
-            return tintAdaptive((AdaptiveIconDrawable) src, bg, tint, size, modeOut);
+            return tintAdaptive((AdaptiveIconDrawable) src, cfg, glyphTint, size, modeOut);
         }
 
         if (containsTintedMarker(src)) return src;
@@ -123,7 +122,7 @@ public final class IconTinter {
         if (isDynamicDrawable(src)) {
             boolean invert = detectInvert(src, false);
             appendMode(modeOut, "live-drawable" + (invert ? ":inv" : ""));
-            return LiveTintDrawable.luminance(src, bg, tint, invert);
+            return LiveTintDrawable.luminance(src, cfg.bg, glyphTint, invert);
         }
 
         int renderSize = chooseRegularSize(src, size);
@@ -137,22 +136,50 @@ public final class IconTinter {
             return src;
         }
 
-        Tint.apply(px, renderSize, renderSize, bg, tint, false);
+        boolean glass = cfg.isGlass();
+        Tint.apply(px, renderSize, renderSize, cfg.bg, glyphTint, false, glass);
         bmp.setPixels(px, 0, renderSize, 0, 0, renderSize, renderSize);
+
+        if (glass) {
+            Bitmap composited = compositeRegularOnGlass(bmp, cfg, renderSize);
+            bmp.recycle();
+            appendMode(modeOut, "bitmap-glass-" + renderSize);
+            return new TintedBitmapDrawable(Resources.getSystem(), composited);
+        }
+
         appendMode(modeOut, "bitmap-" + renderSize);
         return new TintedBitmapDrawable(Resources.getSystem(), bmp);
     }
 
-    private static Drawable tintAdaptive(AdaptiveIconDrawable icon, int bg, int tint,
-                                         int size, StringBuilder modeOut) {
-        Drawable darkBg = new ColorDrawable(0xFF000000 | bg);
+    /** Convenience overload for dark-mode tinting. */
+    public static Drawable tint(Drawable src, int bgRgb, int tintRgb, int targetSize, StringBuilder modeOut) {
+        Config.Snapshot snap = new Config.Snapshot(
+                true, tintRgb, bgRgb, Config.STYLE_DARK, 100, 35, "");
+        return tint(src, snap, targetSize, modeOut);
+    }
+
+    private static Drawable createBackgroundDrawable(Config.Snapshot cfg, boolean adaptive) {
+        if (cfg.style == Config.STYLE_AMOLED) {
+            return new ColorDrawable(0xFF000000);
+        }
+        if (cfg.style == Config.STYLE_DARK && cfg.rimPct == 0) {
+            return new ColorDrawable(0xFF000000 | (cfg.bg & 0xFFFFFF));
+        }
+        return new GlassBackgroundDrawable(
+                cfg.style, cfg.bg, cfg.tint, cfg.opacityPct, cfg.rimPct, adaptive);
+    }
+
+    private static Drawable tintAdaptive(AdaptiveIconDrawable icon, Config.Snapshot cfg,
+                                         int glyphTint, int size, StringBuilder modeOut) {
+        Drawable styledBg = createBackgroundDrawable(cfg, true);
+        boolean glass = cfg.isGlass();
 
         // If Samsung's semGetDrawableForIconTray wrapped our already-tinted foreground on top of
-        // a light tray background, keep our tinted foreground untouched and just fix the background.
+        // a light tray background, preserve the tinted foreground and only swap the background.
         Drawable existingFg = icon.getForeground();
         if (containsTintedMarker(existingFg)) {
             appendMode(modeOut, "adaptive-rebg");
-            return new TintedAdaptiveIconDrawable(darkBg, existingFg);
+            return new TintedAdaptiveIconDrawable(styledBg, existingFg);
         }
 
         // 1. Prefer monochrome layer on Android 13+ (API 33+)
@@ -161,7 +188,7 @@ public final class IconTinter {
             if (mono != null) {
                 if (isDynamicDrawable(mono)) {
                     appendMode(modeOut, "adaptive-mono-live");
-                    return new TintedAdaptiveIconDrawable(darkBg, LiveTintDrawable.monochrome(mono, tint));
+                    return new TintedAdaptiveIconDrawable(styledBg, LiveTintDrawable.monochrome(mono, glyphTint));
                 }
                 Bitmap fgBmp = render(mono, size);
                 if (fgBmp != null) {
@@ -169,60 +196,140 @@ public final class IconTinter {
                     fgBmp.getPixels(px, 0, size, 0, 0, size, size);
                     if (Tint.hasVisiblePixels(px)) {
                         if (Tint.isFullBleedOpaque(px, size, size, true)) {
-                            // Guard against malformed opaque monochrome layers
-                            Tint.apply(px, size, size, bg, tint, true);
-                            fgBmp.setPixels(px, 0, size, 0, 0, size, size);
-                            appendMode(modeOut, "adaptive-mono-luma");
+                            Tint.Stats st = Tint.analyze(px, size, size, true);
+                            if (!Tint.isFlatOrEmptyForeground(st)) {
+                                Tint.apply(px, size, size, cfg.bg, glyphTint, true, glass);
+                                fgBmp.setPixels(px, 0, size, 0, 0, size, size);
+                                if (glass) fgBmp = addFloatingGlyphShadow(fgBmp);
+                                appendMode(modeOut, "adaptive-mono-luma");
+                                return new TintedAdaptiveIconDrawable(styledBg,
+                                        new TintedBitmapDrawable(Resources.getSystem(), fgBmp));
+                            }
+                            fgBmp.recycle();
                         } else {
-                            new Canvas(fgBmp).drawColor(0xFF000000 | tint, PorterDuff.Mode.SRC_IN);
+                            new Canvas(fgBmp).drawColor(0xFF000000 | glyphTint, PorterDuff.Mode.SRC_IN);
+                            if (glass) fgBmp = addFloatingGlyphShadow(fgBmp);
                             appendMode(modeOut, "adaptive-mono");
+                            return new TintedAdaptiveIconDrawable(styledBg,
+                                    new TintedBitmapDrawable(Resources.getSystem(), fgBmp));
                         }
-                        return new TintedAdaptiveIconDrawable(darkBg,
-                                new TintedBitmapDrawable(Resources.getSystem(), fgBmp));
+                    } else {
+                        fgBmp.recycle();
                     }
-                    fgBmp.recycle();
                 }
             }
         }
 
-        // 2. Otherwise recolor foreground by luminance
+        // 2. Otherwise recolor foreground by luminance (falling back to full composite if
+        //    foreground is empty, flat single-color, or border-only with logo on background).
         if (existingFg != null) {
             if (isDynamicDrawable(existingFg) || isDynamicDrawable(icon)) {
                 boolean invert = detectInvert(existingFg, true);
                 appendMode(modeOut, "adaptive-fg-live" + (invert ? ":inv" : ""));
-                return new TintedAdaptiveIconDrawable(darkBg,
-                        LiveTintDrawable.luminance(existingFg, bg, tint, invert));
+                return new TintedAdaptiveIconDrawable(styledBg,
+                        LiveTintDrawable.luminance(existingFg, cfg.bg, glyphTint, invert));
             }
             Bitmap fgBmp = render(existingFg, size);
             if (fgBmp != null) {
                 int[] px = new int[size * size];
                 fgBmp.getPixels(px, 0, size, 0, 0, size, size);
-                if (Tint.hasVisiblePixels(px)) {
-                    Tint.apply(px, size, size, bg, tint, true);
+                Tint.Stats st = Tint.analyze(px, size, size, true);
+                if (Tint.hasVisiblePixels(px) && !Tint.isFlatOrEmptyForeground(st)) {
+                    Tint.apply(px, size, size, cfg.bg, glyphTint, true, glass);
                     fgBmp.setPixels(px, 0, size, 0, 0, size, size);
-                    appendMode(modeOut, "adaptive-fg");
-                    return new TintedAdaptiveIconDrawable(darkBg,
+                    if (glass) fgBmp = addFloatingGlyphShadow(fgBmp);
+                    appendMode(modeOut, glass ? "adaptive-fg-glass" : "adaptive-fg");
+                    return new TintedAdaptiveIconDrawable(styledBg,
                             new TintedBitmapDrawable(Resources.getSystem(), fgBmp));
                 }
                 fgBmp.recycle();
             }
         }
 
-        // 3. Fallback if foreground was null or completely transparent: recolor background/full icon
-        Drawable fallbackSrc = icon.getBackground() != null ? icon.getBackground() : icon;
-        Bitmap bgBmp = render(fallbackSrc, size);
-        if (bgBmp == null) return icon;
+        // 3. Fallback: composite full AdaptiveIconDrawable (background + foreground together)
+        //    so apps that draw their real logo on `background` never turn into blank squares.
+        Bitmap compBmp = renderCompositeAdaptive(icon, size);
+        if (compBmp == null) return icon;
         int[] px = new int[size * size];
-        bgBmp.getPixels(px, 0, size, 0, 0, size, size);
+        compBmp.getPixels(px, 0, size, 0, 0, size, size);
         if (!Tint.hasVisiblePixels(px)) {
-            bgBmp.recycle();
+            compBmp.recycle();
             return icon;
         }
-        Tint.apply(px, size, size, bg, tint, true);
-        bgBmp.setPixels(px, 0, size, 0, 0, size, size);
-        appendMode(modeOut, "adaptive-fallback");
-        return new TintedAdaptiveIconDrawable(darkBg,
-                new TintedBitmapDrawable(Resources.getSystem(), bgBmp));
+        Tint.apply(px, size, size, cfg.bg, glyphTint, true, glass);
+        compBmp.setPixels(px, 0, size, 0, 0, size, size);
+        if (glass) compBmp = addFloatingGlyphShadow(compBmp);
+        appendMode(modeOut, "adaptive-composite");
+        return new TintedAdaptiveIconDrawable(styledBg,
+                new TintedBitmapDrawable(Resources.getSystem(), compBmp));
+    }
+
+    /** Renders both background and foreground of an AdaptiveIconDrawable onto one 108dp canvas. */
+    private static Bitmap renderCompositeAdaptive(AdaptiveIconDrawable icon, int size) {
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Drawable bg = icon.getBackground();
+        Drawable fg = icon.getForeground();
+        if (bg != null) {
+            Bitmap b = render(bg, size);
+            if (b != null) {
+                c.drawBitmap(b, 0f, 0f, null);
+                b.recycle();
+            }
+        }
+        if (fg != null) {
+            Bitmap f = render(fg, size);
+            if (f != null) {
+                c.drawBitmap(f, 0f, 0f, null);
+                f.recycle();
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Adds a delicate floating drop-shadow behind the glyph in Liquid Glass modes
+     * so clear/light icons stay crisp and legible over any wallpaper.
+     */
+    private static Bitmap addFloatingGlyphShadow(Bitmap glyph) {
+        int w = glyph.getWidth();
+        int h = glyph.getHeight();
+        try {
+            Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(out);
+
+            float blur = Math.max(2f, w * 0.018f);
+            float dy = Math.max(1f, h * 0.011f);
+            Paint sp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            sp.setColor(0x66000000);
+            sp.setMaskFilter(new BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL));
+
+            int[] offset = new int[2];
+            Bitmap alphaBmp = glyph.extractAlpha(sp, offset);
+            if (alphaBmp != null) {
+                c.drawBitmap(alphaBmp, offset[0], offset[1] + dy, sp);
+                alphaBmp.recycle();
+            }
+            c.drawBitmap(glyph, 0f, 0f, null);
+            glyph.recycle();
+            return out;
+        } catch (Throwable ignored) {
+            return glyph;
+        }
+    }
+
+    /** Composites a regular (non-adaptive) tinted glyph onto a Liquid Glass tile. */
+    private static Bitmap compositeRegularOnGlass(Bitmap glyph, Config.Snapshot cfg, int size) {
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Drawable glassBg = createBackgroundDrawable(cfg, false);
+        glassBg.setBounds(0, 0, size, size);
+        glassBg.draw(c);
+
+        Bitmap shadowed = addFloatingGlyphShadow(glyph.copy(Bitmap.Config.ARGB_8888, true));
+        c.drawBitmap(shadowed, 0f, 0f, null);
+        shadowed.recycle();
+        return out;
     }
 
     private static boolean detectInvert(Drawable d, boolean adaptiveLayer) {
@@ -246,13 +353,10 @@ public final class IconTinter {
         return Math.min(natural, maxSize);
     }
 
-    /**
-     * Thread-safe, HARDWARE-bitmap-safe rendering into a mutable ARGB_8888 Bitmap.
-     */
+    /** Thread-safe, HARDWARE-bitmap-safe rendering into a mutable ARGB_8888 Bitmap. */
     static Bitmap render(Drawable d, int size) {
         if (d == null || size <= 0) return null;
 
-        // Avoid IllegalStateException when drawing a HARDWARE-backed BitmapDrawable on a software Canvas.
         if (d instanceof BitmapDrawable) {
             Bitmap srcBmp = ((BitmapDrawable) d).getBitmap();
             if (srcBmp != null && srcBmp.getConfig() != null && "HARDWARE".equals(srcBmp.getConfig().name())) {
@@ -271,8 +375,6 @@ public final class IconTinter {
             }
         }
 
-        // Clone via ConstantState when possible so we don't mutate bounds of a Drawable
-        // concurrently drawn on another thread (e.g. folder preview vs home grid).
         Drawable target = d;
         boolean cloned = false;
         try {

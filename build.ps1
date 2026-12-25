@@ -22,7 +22,7 @@ New-Item -ItemType Directory -Force build\stubs, build\classes, build\gen | Out-
 
 # Inject package & versionCode/Name for standalone aapt2 link
 $manifest = Get-Content -Raw 'app\src\main\AndroidManifest.xml'
-$manifest = $manifest -replace '<manifest ', '<manifest package="io.icontint" android:versionCode="2" android:versionName="1.0" '
+$manifest = $manifest -replace '<manifest ', '<manifest package="io.icontint" android:versionCode="3" android:versionName="2.0" '
 [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'build\AndroidManifest.xml'), $manifest, (New-Object System.Text.UTF8Encoding($false)))
 
 # Compile Xposed stubs; only include AdaptiveIconDrawable stub when android.jar lacks getMonochrome() (API < 33)
