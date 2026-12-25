@@ -13,7 +13,7 @@
 
 ---
 
-## Возможности (v3.0)
+## Возможности (v3.3)
 
 ### 1. Фон и настоящее стекло (iOS 26 Liquid Glass)
 - **Обход ограничения Android `AdaptiveIconDrawable`**: стандартный `AdaptiveIconDrawable.draw()` в AOSP принудительно заливает подложку непрозрачным чёрным (`Color.BLACK`). В v3.0 `TintedAdaptiveIconDrawable` переопределяет `draw(Canvas)` через прозрачный `saveLayer` и сглаженную `DST_IN`-маску `getIconMask()` — **обои реально просвечивают сквозь стеклянные иконки** прямо на рабочем столе One UI Home!
@@ -37,6 +37,7 @@
 - **Светлые пастельные подложки (`dm`)** корректно инвертируются по `lightRatio` без белого облака.
 - **3D-иконки (Samsung Notes, Messages)** подняты по яркости через мягкую гамму (`p94` + `pow(t, 0.62)`).
 - **Legacy неадаптивные иконки** оборачиваются в `TintedAdaptiveIconDrawable`, чтобы Samsung `semGetDrawableForIconTray` больше никогда не добавлял белую рамку вокруг квадратных иконок.
+- **Страховка от «белых квадратов» (`Tint.fixBrightPlate`)**: финальный проход по уже тонированному слою переворачивает любые иконки, вышедшие как светлая пластина с тёмным/вырезанным текстом (New Yorker, T3 и т.п.), не затрагивая круглые логотипы (Telegram), а градиенты со средне-светлым краем (Steam) не дают засветов.
 - **Кэш иконок, папки, динамические часы и календарь**: при изменении настроек автоматически очищаются **только** кэш-БД иконок (`*icon*.db*`) без сброса рабочего стола и папок; живые `Drawable` тонируются через GPU `LiveTintDrawable`.
 
 ---
@@ -45,7 +46,7 @@
 
 1. Скачайте APK из [**Releases**](https://github.com/kyleusdev/IconTint/releases/latest) и установите:
    ```bash
-   adb install -r IconTint-v3.0.apk
+   adb install -r IconTint-v3.3.apk
    ```
 2. В **LSPosed Manager** включите **IconTint** (Scope: **только One UI Home / `com.sec.android.app.launcher`**).
 3. В **KernelSU Manager** выдайте root приложению **IconTint**.
