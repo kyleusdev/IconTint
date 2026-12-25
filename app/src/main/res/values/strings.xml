@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">IconTint</string>
+    <string name="xposed_description">Тонированные иконки в One UI Home, как на iPhone (#1C1C1E + свой оттенок)</string>
+</resources>

@@ -1,0 +1,19 @@
+# Build outputs & Gradle cache
+build/
+app/build/
+.gradle/
+local.properties
+*.apk
+*.aab
+*.dex
+
+# Local signing keystores (keep private; build scripts auto-generate a local key if absent)
+*.jks
+*.keystore
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
