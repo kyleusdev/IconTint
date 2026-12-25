@@ -60,7 +60,7 @@ public class Hook implements IXposedHookLoadPackage {
                 + "(ApplicationPackageManager=" + pmCount
                 + ", LauncherActivityInfo=" + laiCount + "); "
                 + "enabled=" + cfg.enabled
-                + " autoWallpaper=" + cfg.autoWallpaper
+                + " mode=" + Config.colorModeToName(cfg.colorMode)
                 + " style=" + Config.styleToName(cfg.style)
                 + " alpha=" + cfg.opacityPct + "%"
                 + " rim=" + cfg.rimPct + "%"

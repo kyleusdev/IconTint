@@ -13,11 +13,10 @@ import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 
 /**
- * Renders iOS 18 Dark / iOS 26 Liquid Glass icon backgrounds inside either an
- * AdaptiveIconDrawable (108dp canvas with 72dp visible viewport) or a full-bounds tile.
+ * Renders iOS 18 Custom Solid Dark / iOS 26 Liquid Glass icon backgrounds with true
+ * alpha translucency, convex frosted sheen, caustic bounce, and Fresnel specular rim.
  *
- * Translucent glass modes leave real alpha in the rendered pixels so One UI Home's
- * live wallpaper shines directly through every icon with Fresnel specular glass rims.
+ * Respects user-selected custom background colors (`mBgRgb`) in both Solid and Dark Glass modes.
  */
 public final class GlassBackgroundDrawable extends Drawable {
     private final int mStyle;
@@ -70,16 +69,16 @@ public final class GlassBackgroundDrawable extends Drawable {
             canvas.clipPath(mSquirclePath);
         }
 
-        // 1. Base body (fills full adaptive canvas so any launcher icon mask stays gap-free)
+        // 1. Translucent glass / solid custom background body
         canvas.drawRect(b, mBasePaint);
 
-        // 2. Frosted upper-left specular sheen & lower-right glass caustic bounce
+        // 2. Convex upper-left frosted sheen + lower-right refracted caustic bounce
         if (isGlassStyle() && mRimPct > 0) {
             canvas.drawRect(b, mSheenPaint);
             canvas.drawRect(b, mBouncePaint);
         }
 
-        // 3. Fresnel specular glass bevel rim aligned to the visible 72dp One UI squircle
+        // 3. Diagonal Fresnel specular glass rim aligned to Samsung One UI's 72dp squircle
         if (mRimPct > 0 && (isGlassStyle() || mStyle == Config.STYLE_DARK)) {
             canvas.drawPath(mInnerPath, mInnerRimPaint);
             canvas.drawPath(mSquirclePath, mRimPaint);
@@ -105,12 +104,11 @@ public final class GlassBackgroundDrawable extends Drawable {
         float vh = h - 2f * insetY;
         float minV = Math.min(vw, vh);
 
-        // Build Samsung One UI squircle path (superellipse-like smooth contour)
-        float rimStroke = Math.max(1.2f, minV * (isGlassStyle() ? 0.026f : 0.014f));
+        float rimStroke = Math.max(1.4f, minV * (isGlassStyle() ? 0.032f : 0.015f));
         buildSquirclePath(mSquirclePath, vx + rimStroke * 0.55f, vy + rimStroke * 0.55f,
                 vw - rimStroke * 1.1f, vh - rimStroke * 1.1f);
-        buildSquirclePath(mInnerPath, vx + rimStroke * 1.6f, vy + rimStroke * 1.6f,
-                vw - rimStroke * 3.2f, vh - rimStroke * 3.2f);
+        buildSquirclePath(mInnerPath, vx + rimStroke * 1.65f, vy + rimStroke * 1.65f,
+                vw - rimStroke * 3.3f, vh - rimStroke * 3.3f);
 
         float alphaScale = mAlpha / 255f;
         float rimF = (mRimPct / 100f) * alphaScale;
@@ -121,44 +119,46 @@ public final class GlassBackgroundDrawable extends Drawable {
             midCol = 0xFF000000;
             botCol = 0xFF000000;
         } else if (mStyle == Config.STYLE_DARK) {
-            // Subtle iOS 18 dark depth around #1C1C1E
-            int hi = Tint.mix(mBgRgb, 0xFFFFFF, 10);
-            int lo = Tint.mix(mBgRgb, 0x000000, 18);
-            topCol = argb(Math.round(255 * alphaScale), hi);
-            midCol = argb(Math.round(255 * alphaScale), mBgRgb);
-            botCol = argb(Math.round(255 * alphaScale), lo);
+            // Custom solid color (default #1C1C1E) with gentle iOS depth gradient
+            int hi = Tint.mix(mBgRgb, 0xFFFFFF, 14);
+            int lo = Tint.mix(mBgRgb, 0x000000, 22);
+            int a = Math.round(255 * alphaScale);
+            topCol = argb(a, hi);
+            midCol = argb(a, mBgRgb);
+            botCol = argb(a, lo);
         } else if (mStyle == Config.STYLE_GLASS_CLEAR) {
-            // iOS 26 Clear Liquid Glass: translucent crystal wash infused gently with tint
-            int glassTint = Tint.mix(0xFFFFFF, mTintRgb, 55);
-            int glassLow = Tint.mix(0x16181F, mTintRgb, 36);
-            int aTop = Math.round(255 * (mOpacityPct / 100f) * 1.25f * alphaScale);
-            int aMid = Math.round(255 * (mOpacityPct / 100f) * 0.85f * alphaScale);
-            int aBot = Math.round(255 * (mOpacityPct / 100f) * 1.05f * alphaScale);
-            topCol = argb(clamp(aTop, 16, 230), glassTint);
-            midCol = argb(clamp(aMid, 12, 210), Tint.mix(0xD8DCE6, mTintRgb, 40));
-            botCol = argb(clamp(aBot, 16, 225), glassLow);
+            // iOS 26 Clear Liquid Glass: luminous crystal-clear frosted wash letting wallpaper shine through
+            int glassHi = Tint.mix(0xFFFFFF, mBgRgb, 28);
+            int glassMid = Tint.mix(0xE6EAF2, mBgRgb, 36);
+            int glassLo = Tint.mix(0x1E222B, mBgRgb, 55);
+            int aTop = Math.round(255 * (mOpacityPct / 100f) * 1.15f * alphaScale);
+            int aMid = Math.round(255 * (mOpacityPct / 100f) * 0.72f * alphaScale);
+            int aBot = Math.round(255 * (mOpacityPct / 100f) * 0.92f * alphaScale);
+            topCol = argb(clamp(aTop, 14, 220), glassHi);
+            midCol = argb(clamp(aMid, 10, 195), glassMid);
+            botCol = argb(clamp(aBot, 14, 215), glassLo);
         } else if (mStyle == Config.STYLE_GLASS_TINTED) {
-            // Colored translucent Liquid Glass infused with chosen hue
-            int gTop = Tint.mix(0x1C1E26, mTintRgb, 130);
-            int gMid = Tint.mix(0x12141A, mTintRgb, 95);
-            int gBot = Tint.mix(0x0B0C10, mTintRgb, 70);
+            // Stained translucent colored Liquid Glass using the chosen tint color
+            int gTop = Tint.mix(mBgRgb, mTintRgb, 145);
+            int gMid = Tint.mix(mBgRgb, mTintRgb, 108);
+            int gBot = Tint.mix(Tint.mix(mBgRgb, 0x000000, 60), mTintRgb, 82);
             int aTop = Math.round(255 * (mOpacityPct / 100f) * 1.12f * alphaScale);
-            int aMid = Math.round(255 * (mOpacityPct / 100f) * 0.92f * alphaScale);
-            int aBot = Math.round(255 * (mOpacityPct / 100f) * 1.08f * alphaScale);
-            topCol = argb(clamp(aTop, 28, 240), gTop);
-            midCol = argb(clamp(aMid, 24, 232), gMid);
-            botCol = argb(clamp(aBot, 28, 242), gBot);
+            int aMid = Math.round(255 * (mOpacityPct / 100f) * 0.88f * alphaScale);
+            int aBot = Math.round(255 * (mOpacityPct / 100f) * 1.05f * alphaScale);
+            topCol = argb(clamp(aTop, 22, 238), gTop);
+            midCol = argb(clamp(aMid, 18, 228), gMid);
+            botCol = argb(clamp(aBot, 22, 240), gBot);
         } else {
-            // STYLE_GLASS_DARK: iOS 26 smoky dark translucent glass
-            int gTop = Tint.mix(0x282A30, mTintRgb, 22);
-            int gMid = Tint.mix(0x18191E, mTintRgb, 14);
-            int gBot = Tint.mix(0x0D0E12, mTintRgb, 10);
-            int aTop = Math.round(255 * (mOpacityPct / 100f) * 1.08f * alphaScale);
-            int aMid = Math.round(255 * (mOpacityPct / 100f) * 0.94f * alphaScale);
-            int aBot = Math.round(255 * (mOpacityPct / 100f) * 1.06f * alphaScale);
-            topCol = argb(clamp(aTop, 36, 245), gTop);
-            midCol = argb(clamp(aMid, 30, 238), gMid);
-            botCol = argb(clamp(aBot, 36, 246), gBot);
+            // STYLE_GLASS_DARK: smoky translucent dark glass tinted with the user's chosen background color
+            int gTop = Tint.mix(mBgRgb, 0xFFFFFF, 26);
+            int gMid = mBgRgb;
+            int gBot = Tint.mix(mBgRgb, 0x000000, 48);
+            int aTop = Math.round(255 * (mOpacityPct / 100f) * 1.06f * alphaScale);
+            int aMid = Math.round(255 * (mOpacityPct / 100f) * 0.88f * alphaScale);
+            int aBot = Math.round(255 * (mOpacityPct / 100f) * 1.04f * alphaScale);
+            topCol = argb(clamp(aTop, 26, 242), gTop);
+            midCol = argb(clamp(aMid, 22, 232), gMid);
+            botCol = argb(clamp(aBot, 26, 244), gBot);
         }
 
         mBasePaint.setShader(new LinearGradient(
@@ -167,71 +167,71 @@ public final class GlassBackgroundDrawable extends Drawable {
                 new float[] { 0f, 0.48f, 1f },
                 Shader.TileMode.CLAMP));
 
-        // Upper-left convex lens sheen
+        // Upper-left frosted glass convex sheen
         int sheenColor = (mStyle == Config.STYLE_GLASS_TINTED)
-                ? Tint.mix(mTintRgb, 0xFFFFFF, 165)
-                : Tint.mix(0xFFFFFF, mTintRgb, 30);
-        int sheenAlpha = Math.round((mStyle == Config.STYLE_GLASS_CLEAR ? 92f : 56f) * rimF);
+                ? Tint.mix(mTintRgb, 0xFFFFFF, 180)
+                : 0xFFFFFF;
+        int sheenAlpha = Math.round((mStyle == Config.STYLE_GLASS_CLEAR ? 105f : 64f) * rimF);
         mSheenPaint.setShader(new RadialGradient(
-                vx + vw * 0.24f, vy + vh * 0.16f, Math.max(1f, minV * 0.68f),
+                vx + vw * 0.22f, vy + vh * 0.14f, Math.max(1f, minV * 0.72f),
                 new int[] {
-                    argb(clamp(sheenAlpha, 0, 160), sheenColor),
-                    argb(clamp(sheenAlpha / 3, 0, 60), sheenColor),
+                    argb(clamp(sheenAlpha, 0, 175), sheenColor),
+                    argb(clamp(sheenAlpha / 3, 0, 68), sheenColor),
                     0x00000000
                 },
                 new float[] { 0f, 0.45f, 1f },
                 Shader.TileMode.CLAMP));
 
-        // Bottom-right refracted caustic bounce
-        int bounceColor = Tint.mix(0xFFFFFF, mTintRgb, mStyle == Config.STYLE_GLASS_CLEAR ? 70 : 120);
-        int bounceAlpha = Math.round((mStyle == Config.STYLE_GLASS_CLEAR ? 58f : 38f) * rimF);
+        // Bottom-right internal caustic light bounce
+        int bounceColor = (mStyle == Config.STYLE_GLASS_TINTED)
+                ? Tint.mix(mTintRgb, 0xFFFFFF, 140)
+                : Tint.mix(0xFFFFFF, mBgRgb, 40);
+        int bounceAlpha = Math.round((mStyle == Config.STYLE_GLASS_CLEAR ? 68f : 44f) * rimF);
         mBouncePaint.setShader(new RadialGradient(
-                vx + vw * 0.80f, vy + vh * 0.84f, Math.max(1f, minV * 0.55f),
-                new int[] { argb(clamp(bounceAlpha, 0, 120), bounceColor), 0x00000000 },
+                vx + vw * 0.82f, vy + vh * 0.84f, Math.max(1f, minV * 0.58f),
+                new int[] { argb(clamp(bounceAlpha, 0, 130), bounceColor), 0x00000000 },
                 new float[] { 0f, 1f },
                 Shader.TileMode.CLAMP));
 
-        // Diagonal Fresnel specular rim (bright top-left & bottom-right catchlights, subtle middle)
+        // Dual-corner diagonal Fresnel specular rim (authentic iOS 26 Liquid Glass highlight)
         int rimHiColor = (mStyle == Config.STYLE_GLASS_TINTED)
-                ? Tint.mix(mTintRgb, 0xFFFFFF, 185)
-                : Tint.mix(0xFFFFFF, mTintRgb, 28);
-        int rimLoColor = Tint.mix(0xFFFFFF, mTintRgb, 85);
+                ? Tint.mix(mTintRgb, 0xFFFFFF, 195)
+                : 0xFFFFFF;
+        int rimLoColor = (mStyle == Config.STYLE_GLASS_TINTED)
+                ? Tint.mix(mTintRgb, 0xFFFFFF, 150)
+                : 0xE8EEF8;
 
-        float hiPeak = (mStyle == Config.STYLE_DARK) ? 46f
-                : (mStyle == Config.STYLE_GLASS_CLEAR ? 225f : 178f);
+        float hiPeak = (mStyle == Config.STYLE_DARK) ? 42f
+                : (mStyle == Config.STYLE_GLASS_CLEAR ? 245f : 200f);
         float midDip = (mStyle == Config.STYLE_DARK) ? 10f
-                : (mStyle == Config.STYLE_GLASS_CLEAR ? 44f : 32f);
-        float brPeak = (mStyle == Config.STYLE_DARK) ? 26f
-                : (mStyle == Config.STYLE_GLASS_CLEAR ? 155f : 112f);
+                : (mStyle == Config.STYLE_GLASS_CLEAR ? 55f : 38f);
+        float brPeak = (mStyle == Config.STYLE_DARK) ? 24f
+                : (mStyle == Config.STYLE_GLASS_CLEAR ? 185f : 135f);
 
         mRimPaint.setStrokeWidth(rimStroke);
         mRimPaint.setShader(new LinearGradient(
                 vx, vy, vx + vw, vy + vh,
                 new int[] {
-                    argb(clamp(Math.round(hiPeak * rimF), 0, 245), rimHiColor),
-                    argb(clamp(Math.round(midDip * rimF), 0, 120), rimLoColor),
-                    argb(clamp(Math.round(brPeak * rimF), 0, 210), rimLoColor)
+                    argb(clamp(Math.round(hiPeak * rimF), 0, 250), rimHiColor),
+                    argb(clamp(Math.round(midDip * rimF), 0, 130), rimLoColor),
+                    argb(clamp(Math.round(brPeak * rimF), 0, 225), rimLoColor)
                 },
-                new float[] { 0f, 0.52f, 1f },
+                new float[] { 0f, 0.50f, 1f },
                 Shader.TileMode.CLAMP));
 
-        // Subtle dark inner depth line right inside the specular rim for physical glass thickness
-        mInnerRimPaint.setStrokeWidth(Math.max(1f, rimStroke * 0.7f));
-        int innerDark = Math.round((isGlassStyle() ? 52f : 24f) * rimF);
-        mInnerRimPaint.setColor(argb(clamp(innerDark, 0, 90), 0x000000));
+        // Subtle inner dark edge for physical glass thickness
+        mInnerRimPaint.setStrokeWidth(Math.max(1f, rimStroke * 0.6f));
+        int innerDark = Math.round((isGlassStyle() ? 48f : 22f) * rimF);
+        mInnerRimPaint.setColor(argb(clamp(innerDark, 0, 85), 0x000000));
     }
 
-    /**
-     * Smooth One UI squircle path approximated with 4 symmetric cubic Bezier corners
-     * (matches Samsung One UI 7–9 icon superellipse contour cleanly).
-     */
+    /** Smooth Samsung One UI squircle contour using 4 symmetric cubic Bezier arcs. */
     public static void buildSquirclePath(Path path, float x, float y, float w, float h) {
         path.reset();
         float cx = x + w * 0.5f;
         float cy = y + h * 0.5f;
         float rx = w * 0.5f;
         float ry = h * 0.5f;
-        // Superellipse tension factor: ~0.91 matches One UI squircle nicely
         float k = 0.90f;
 
         path.moveTo(cx, y);

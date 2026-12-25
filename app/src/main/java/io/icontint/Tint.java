@@ -4,12 +4,14 @@ package io.icontint;
  * Pure ARGB pixel tinting math with zero Android dependencies.
  *
  * Handles:
- *  - Transparent-background glyphs (white, dark, flat-colored, multi-tone)
- *  - Solid light plates (inverted cleanly without edge-shadow frame artifacts)
- *  - Saturated gradient plates with white glyphs (e.g. Instagram, WhatsApp) via
- *    saturation-aware whiteness separation so bright yellow/orange corners don't glow
+ *  - Transparent-background glyphs (white, dark, flat-colored, shaded 3D with gamma lift)
+ *  - Solid backgrounds of ANY brightness via universal background-vs-logo polarity
+ *    (`borderLum > mid` -> invert so Rust+/Faceit/Camera/Rossmann/white plates never turn bright gray)
+ *  - Saturated gradient plates with white glyphs (Instagram) without breaking uniform-bg
+ *    multi-color badges (Lidl Plus)
+ *  - Light pastel/white backgrounds with colored waves (`dm`) via `lightRatio`
  *  - Small logos (< 5% area) using 0.4% / 99.6% histogram percentiles
- *  - Transparent alpha-cutout output for Liquid Glass icon modes
+ *  - Transparent alpha-cutout output for true translucent Liquid Glass modes
  */
 public final class Tint {
     private Tint() {}
@@ -19,34 +21,42 @@ public final class Tint {
         public final double coverage;         // 0..1 visible viewport alpha coverage
         public final double borderCoverage;   // 0..1 perimeter alpha coverage
         public final int borderLum;           // 0..255, or -1 if perimeter is transparent
+        public final int borderLumP10;        // 10th percentile border luminance
+        public final int borderLumP90;        // 90th percentile border luminance
         public final int borderAvgSat;        // 0..255 average saturation along border
         public final int borderWhitenessP90;  // 0..255 90th percentile whiteness along border
-        public final double whiteRatio;       // 0..1 fraction of viewport pixels that are near-white
+        public final double whiteRatio;       // 0..1 fraction of viewport pixels near pure white
+        public final double lightRatio;       // 0..1 fraction of viewport pixels bright (>= 195)
         public final int pLo;                 // ~0.4% percentile luminance (inner viewport)
         public final int pHi;                 // ~99.6% percentile luminance (inner viewport)
+        public final int p94;                 // 94th percentile luminance (for 3D shaded glyphs)
         public final int centerSpan;          // contrast span in central 55% of viewport
         public final long alphaWeight;
         public final boolean solidBackground;
-        public final boolean whiteGlyphOnColor;
+        public final boolean whiteGlyphOnGradient;
         public final boolean invert;
 
         Stats(double avgLum, double coverage, double borderCoverage, int borderLum,
-              int borderAvgSat, int borderWhitenessP90, double whiteRatio,
-              int pLo, int pHi, int centerSpan, long alphaWeight,
-              boolean solidBackground, boolean whiteGlyphOnColor, boolean invert) {
+              int borderLumP10, int borderLumP90, int borderAvgSat, int borderWhitenessP90,
+              double whiteRatio, double lightRatio, int pLo, int pHi, int p94, int centerSpan,
+              long alphaWeight, boolean solidBackground, boolean whiteGlyphOnGradient, boolean invert) {
             this.avgLum = avgLum;
             this.coverage = coverage;
             this.borderCoverage = borderCoverage;
             this.borderLum = borderLum;
+            this.borderLumP10 = borderLumP10;
+            this.borderLumP90 = borderLumP90;
             this.borderAvgSat = borderAvgSat;
             this.borderWhitenessP90 = borderWhitenessP90;
             this.whiteRatio = whiteRatio;
+            this.lightRatio = lightRatio;
             this.pLo = pLo;
             this.pHi = pHi;
+            this.p94 = p94;
             this.centerSpan = centerSpan;
             this.alphaWeight = alphaWeight;
             this.solidBackground = solidBackground;
-            this.whiteGlyphOnColor = whiteGlyphOnColor;
+            this.whiteGlyphOnGradient = whiteGlyphOnGradient;
             this.invert = invert;
         }
     }
@@ -90,10 +100,7 @@ public final class Tint {
         return false;
     }
 
-    /**
-     * Checks whether a monochrome layer is actually a full-bleed opaque image
-     * rather than an alpha-cutout glyph.
-     */
+    /** Checks whether a monochrome layer is actually a full-bleed opaque image. */
     public static boolean isFullBleedOpaque(int[] px, int width, int height, boolean adaptiveLayer) {
         Stats s = analyze(px, width, height, adaptiveLayer);
         return s.alphaWeight > 0 && s.coverage > 0.90 && s.borderCoverage > 0.85;
@@ -101,8 +108,7 @@ public final class Tint {
 
     /**
      * Returns true when a foreground layer carries virtually no inner visual detail
-     * (flat solid plate or edge-only frame) so the caller should fall back to compositing
-     * the full AdaptiveIconDrawable (background + foreground).
+     * (flat solid plate or edge-only frame) so the caller should composite the full icon.
      */
     public static boolean isFlatOrEmptyForeground(Stats s) {
         if (s.alphaWeight == 0) return true;
@@ -114,10 +120,9 @@ public final class Tint {
     /** Analyzes an ARGB pixel grid to determine background type, contrast range, and inversion. */
     public static Stats analyze(int[] px, int width, int height, boolean adaptiveLayer) {
         if (px == null || px.length == 0 || width <= 0 || height <= 0) {
-            return new Stats(0, 0, 0, -1, 0, 0, 0, 0, 255, 0, 0, false, false, false);
+            return new Stats(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, false, false, false);
         }
 
-        // For 108dp adaptive layers, inspect the visible 72dp viewport [1/6 .. 5/6].
         int insetX = adaptiveLayer ? (width / 6) : 0;
         int insetY = adaptiveLayer ? (height / 6) : 0;
         int vx0 = insetX;
@@ -145,11 +150,13 @@ public final class Tint {
         long vpWeight = 0;
         long vpPixels = (long) vw * vh;
         long whiteWeight = 0;
+        long lightWeight = 0;
 
         long borderWeight = 0;
         long borderLumSum = 0;
         long borderSatSum = 0;
         long borderPixels = 0;
+        long[] borderLumHist = new long[256];
         long[] borderWhiteHist = new long[256];
 
         long[] hist = new long[256];
@@ -183,6 +190,9 @@ public final class Tint {
                     if (a >= 128 && l >= 225 && s <= 46) {
                         whiteWeight += a;
                     }
+                    if (a >= 128 && l >= 195) {
+                        lightWeight += a;
+                    }
                 }
                 if (inIy && x >= ix0 && x < ix1 && a >= 32) {
                     hist[l] += a;
@@ -196,13 +206,14 @@ public final class Tint {
                     borderWeight += a;
                     borderLumSum += (long) l * a;
                     borderSatSum += (long) s * a;
+                    borderLumHist[l] += a;
                     borderWhiteHist[whiteness(c)] += a;
                 }
             }
         }
 
         if (totalWeight == 0) {
-            return new Stats(0, 0, 0, -1, 0, 0, 0, 0, 255, 0, 0, false, false, false);
+            return new Stats(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, false, false, false);
         }
 
         if (histWeight == 0) {
@@ -215,9 +226,9 @@ public final class Tint {
             }
         }
 
-        // Tight 0.4% / 99.6% percentiles preserve thin/small logos occupying even 1% of the icon.
         int pLo = percentile(hist, histWeight, 0.004);
         int pHi = percentile(hist, histWeight, 0.996);
+        int p94 = percentile(hist, histWeight, 0.94);
 
         int centerSpan = 0;
         if (centerWeight > 0) {
@@ -230,40 +241,49 @@ public final class Tint {
         double coverage = vpPixels > 0 ? (vpWeight / (255.0 * vpPixels)) : 0.0;
         double borderCoverage = borderPixels > 0 ? (borderWeight / (255.0 * borderPixels)) : 0.0;
         double whiteRatio = vpPixels > 0 ? (whiteWeight / (255.0 * vpPixels)) : 0.0;
+        double lightRatio = vpPixels > 0 ? (lightWeight / (255.0 * vpPixels)) : 0.0;
         int borderLum = borderWeight > 0 ? (int) (borderLumSum / borderWeight) : -1;
+        int borderLumP10 = borderWeight > 0 ? percentile(borderLumHist, borderWeight, 0.10) : 0;
+        int borderLumP90 = borderWeight > 0 ? percentile(borderLumHist, borderWeight, 0.90) : 0;
         int borderAvgSat = borderWeight > 0 ? (int) (borderSatSum / borderWeight) : 0;
         int borderWhitenessP90 = borderWeight > 0 ? percentile(borderWhiteHist, borderWeight, 0.90) : 0;
 
         boolean solidBackground = coverage > 0.55 && borderCoverage >= 0.45;
-        boolean whiteGlyphOnColor = false;
+        boolean whiteGlyphOnGradient = false;
         boolean invert;
 
         if (solidBackground) {
-            // Detect colored/gradient background with a distinct white glyph on top
-            // (e.g. Instagram rainbow + white camera, WhatsApp green + white phone, Telegram blue + white plane).
-            // A white glyph occupies a modest fraction (1.5%..36%), whereas a white background (like dm / banks)
-            // has whiteRatio >= 0.36 or low-saturation bright border.
+            // 1. Saturated BRIGHT GRADIENT background + distinct white glyph (e.g. Instagram):
+            //    Strictly require a real luminance gradient along the border so uniform colored icons
+            //    with multi-color badges (like Lidl Plus on uniform blue) keep all colored inner parts.
+            boolean hasGradientBorder = (borderLumP90 - borderLumP10) >= 38 && borderLumP90 >= 145;
             boolean hasWhiteGlyph = (whiteRatio >= 0.015 && whiteRatio < 0.36);
-            boolean coloredBorder = (borderAvgSat >= 58 && borderWhitenessP90 < 185);
-            whiteGlyphOnColor = hasWhiteGlyph && coloredBorder;
+            boolean coloredBorder = (borderAvgSat >= 90 && borderWhitenessP90 < 185);
+            whiteGlyphOnGradient = hasGradientBorder && hasWhiteGlyph && coloredBorder;
 
-            if (whiteGlyphOnColor) {
+            if (whiteGlyphOnGradient) {
                 invert = false;
-            } else if (whiteRatio >= 0.36) {
-                // Large white background (e.g. dm, white-card banks, calendar) -> invert so white turns dark/glass.
+            } else if (whiteRatio >= 0.36 || (lightRatio >= 0.42 && pLo < 75)) {
+                // Large white or bright pastel background with dark glyph (e.g. dm, white-plate banks).
                 invert = true;
+            } else if (borderLum >= 0) {
+                // Universal polarity rule for solid-plate icons:
+                // If the outer background (`borderLum`) sits on the BRIGHTER half of the icon's luminance
+                // range (e.g. Rust+ red/black, Faceit orange/black, Camera gray/dark, Rossmann, white plates),
+                // INVERT so the background ALWAYS maps to dark/glass and the logo maps to bright tint!
+                int mid = (pLo + pHi) / 2;
+                invert = (borderLum > mid) || (borderLum >= 205);
             } else {
-                boolean brightGlyphOnMidBg = (borderLum >= 0 && borderLum < 205 && pHi > borderLum + 35);
-                invert = (borderLum >= 205) || (avgLum > 153.0 && !brightGlyphOnMidBg);
+                invert = avgLum > 153.0;
             }
         } else {
             // Glyph on transparent background: invert dark glyphs so they stand out.
             invert = avgLum < 89.25;
         }
 
-        return new Stats(avgLum, coverage, borderCoverage, borderLum, borderAvgSat,
-                borderWhitenessP90, whiteRatio, pLo, pHi, centerSpan, totalWeight,
-                solidBackground, whiteGlyphOnColor, invert);
+        return new Stats(avgLum, coverage, borderCoverage, borderLum, borderLumP10, borderLumP90,
+                borderAvgSat, borderWhitenessP90, whiteRatio, lightRatio, pLo, pHi, p94, centerSpan,
+                totalWeight, solidBackground, whiteGlyphOnGradient, invert);
     }
 
     /** Convenience helper used for live/animated drawables. */
@@ -276,23 +296,31 @@ public final class Tint {
      *
      * @param transparentPlate When true (Liquid Glass modes), solid-plate background pixels
      *                         fade cleanly to transparent alpha so the glass backdrop & wallpaper
-     *                         shine through even on full-bleed icons like Instagram or dm.
+     *                         shine through even on full-bleed icons.
      */
     public static void apply(int[] px, int width, int height, int dark, int tint,
                              boolean adaptiveLayer, boolean transparentPlate) {
         Stats s = analyze(px, width, height, adaptiveLayer);
         if (s.alphaWeight == 0) return;
 
-        if (s.solidBackground && s.whiteGlyphOnColor) {
+        if (s.solidBackground && s.whiteGlyphOnGradient) {
             applyWhiteGlyphSeparation(px, s, dark, tint, transparentPlate);
             return;
         }
 
-        int lo = s.invert ? (255 - s.pHi) : s.pLo;
-        int hi = s.invert ? (255 - s.pLo) : s.pHi;
-
-        if (s.solidBackground && !s.invert && s.borderLum >= 0 && s.borderLum < hi - 30) {
-            lo = Math.max(lo, s.borderLum);
+        int lo, hi;
+        if (s.solidBackground) {
+            lo = s.invert ? (255 - s.pHi) : s.pLo;
+            hi = s.invert ? (255 - s.pLo) : s.pHi;
+            int bgMapped = s.invert ? (255 - s.borderLum) : s.borderLum;
+            if (s.borderLum >= 0 && bgMapped < hi - 28) {
+                lo = Math.max(lo, bgMapped);
+            }
+        } else {
+            // For transparent-bg glyphs, anchor highlight to p94 so a tiny 1% white specular glint
+            // on a 3D colored icon (Samsung Notes, Messages, Paper Plane) doesn't crush the body dim.
+            lo = s.invert ? (255 - s.pHi) : s.pLo;
+            hi = s.invert ? (255 - s.pLo) : Math.max(s.p94, s.pLo);
         }
 
         int span = hi - lo;
@@ -319,19 +347,20 @@ public final class Tint {
                 } else if (span < 35) {
                     outL = clamp255(235 + ((l - lo) * 20) / span);
                 } else {
-                    int t = clamp255(((l - lo) * 255) / span);
-                    int minOut = (lo < 35) ? 18 : 68;
-                    outL = minOut + (t * (255 - minOut)) / 255;
+                    double norm = clamp255(((l - lo) * 255) / span) / 255.0;
+                    // Smooth gamma lift brightens mid-tone 3D colored glyphs while preserving deep shadows
+                    double lifted = Math.pow(norm, 0.62);
+                    int minOut = (lo < 30) ? 24 : 76;
+                    outL = clamp255(minOut + (int) Math.round(lifted * (255 - minOut)));
                 }
             }
 
             if (transparentPlate && s.solidBackground) {
-                // Smooth alpha cutout: background plate becomes transparent glass, glyph stays solid tint.
                 int cutAlpha = (a * smoothCutout(outL)) / 255;
                 if (cutAlpha == 0) {
                     px[i] = 0;
                 } else {
-                    int colorL = Math.min(255, 110 + (outL * 145) / 255);
+                    int colorL = Math.min(255, 115 + (outL * 140) / 255);
                     px[i] = (cutAlpha << 24) | mix(dark, tint, colorL);
                 }
             } else {
@@ -341,8 +370,8 @@ public final class Tint {
     }
 
     /**
-     * Separates a crisp white glyph from a saturated single-color or rainbow gradient background
-     * (e.g. Instagram yellow-to-purple gradient + white camera) with zero bright corner bleed.
+     * Separates a crisp white glyph from a saturated gradient background (Instagram)
+     * with zero bright yellow/orange corner bleed.
      */
     private static void applyWhiteGlyphSeparation(int[] px, Stats s, int dark, int tint,
                                                   boolean transparentPlate) {
@@ -385,11 +414,11 @@ public final class Tint {
         }
     }
 
-    /** Maps background noise [0..14] to 0 alpha and ramps [14..220] smoothly to 255 alpha. */
+    /** Maps background noise [0..14] to 0 alpha and ramps [14..215] smoothly to 255 alpha. */
     private static int smoothCutout(int outL) {
         if (outL <= 14) return 0;
-        if (outL >= 220) return 255;
-        return ((outL - 14) * 255) / (220 - 14);
+        if (outL >= 215) return 255;
+        return ((outL - 14) * 255) / (215 - 14);
     }
 
     /** Linear RGB interpolation between 24-bit colors a (t=0) and b (t=255). */
@@ -438,6 +467,218 @@ public final class Tint {
     /** Computes a brighter luminous glyph shade for colored translucent glass backgrounds. */
     public static int luminousGlyphForGlass(int tintRgb) {
         return mix(tintRgb & 0xFFFFFF, 0xFFFFFF, 118);
+    }
+
+    /**
+     * Returns true if the visible pixels inside the viewport carry meaningful brand color
+     * (e.g. Gmail/Google/Play/YouTube/McDonald's) rather than being monochrome white/black/gray.
+     */
+    public static boolean isColorful(int[] px, int width, int height, boolean adaptiveLayer) {
+        if (px == null || px.length == 0 || width <= 0 || height <= 0) return false;
+        int ix = adaptiveLayer ? (width / 6) : 0;
+        int iy = adaptiveLayer ? (height / 6) : 0;
+        long totalW = 0;
+        long satSum = 0;
+        long vibrantW = 0;
+        for (int y = iy; y < height - iy; y++) {
+            int row = y * width;
+            for (int x = ix; x < width - ix; x++) {
+                int c = px[row + x];
+                int a = c >>> 24;
+                if (a < 32) continue;
+                int s = sat(c);
+                int l = lum(c);
+                totalW += a;
+                satSum += (long) s * a;
+                if (s >= 82 && l >= 28) {
+                    vibrantW += a;
+                }
+            }
+        }
+        if (totalW == 0) return false;
+        double avgSat = satSum / (double) totalW;
+        double vibrantFrac = vibrantW / (double) totalW;
+        return avgSat >= 44.0 || vibrantFrac >= 0.10;
+    }
+
+    /**
+     * Extracts the dominant brand color from an icon background/plate and boosts very dark
+     * brand shades so they stay luminous on dark/glass icon backgrounds. Returns -1 if achromatic.
+     */
+    public static int extractBrandColor(int[] px, int width, int height) {
+        if (px == null || px.length == 0) return -1;
+        long rSum = 0, gSum = 0, bSum = 0, wSum = 0;
+        int step = Math.max(1, (width * height) / 4096);
+        for (int i = 0; i < px.length; i += step) {
+            int c = px[i];
+            int a = c >>> 24;
+            if (a < 64) continue;
+            int s = sat(c);
+            int l = lum(c);
+            if (s < 52 || l < 18) continue;
+            long w = (long) a * s;
+            rSum += ((c >> 16) & 0xFF) * w;
+            gSum += ((c >> 8) & 0xFF) * w;
+            bSum += (c & 0xFF) * w;
+            wSum += w;
+        }
+        if (wSum == 0) return -1;
+        int r = (int) (rSum / wSum);
+        int g = (int) (gSum / wSum);
+        int b = (int) (bSum / wSum);
+        return liftForDarkSurface((r << 16) | (g << 8) | b);
+    }
+
+    /** Returns true if a background pixel array has significant multi-color gradient variation (e.g. Instagram). */
+    public static boolean isColorfulGradient(int[] px, int width, int height) {
+        if (px == null || px.length == 0) return false;
+        int minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
+        int vibrant = 0;
+        int step = Math.max(1, (width * height) / 2048);
+        for (int i = 0; i < px.length; i += step) {
+            int c = px[i];
+            if ((c >>> 24) < 128) continue;
+            if (sat(c) < 60) continue;
+            vibrant++;
+            int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+            if (r < minR) minR = r; if (r > maxR) maxR = r;
+            if (g < minG) minG = g; if (g > maxG) maxG = g;
+            if (b < minB) minB = b; if (b > maxB) maxB = b;
+        }
+        if (vibrant < 16) return false;
+        int spread = (maxR - minR) + (maxG - minG) + (maxB - minB);
+        return spread >= 210;
+    }
+
+    /**
+     * iOS 18 Dark Icons / Colorful Glass mode:
+     * Preserves native app brand colors while removing light/solid plates cleanly to alpha=0,
+     * and colorizes white/black glyphs with the app's own background brand color or gradient!
+     *
+     * @param bgPx Optional AdaptiveIconDrawable background pixels (same w*h) to sample brand color/gradient.
+     */
+    public static void applyOriginalColors(int[] px, int[] bgPx, int width, int height,
+                                           int targetBgRgb, boolean adaptiveLayer) {
+        Stats s = analyze(px, width, height, adaptiveLayer);
+        if (s.alphaWeight == 0) return;
+
+        boolean darkSurface = lum(0xFF000000 | (targetBgRgb & 0xFFFFFF)) < 155;
+        int neutralGlyph = darkSurface ? 0xF2F2F7 : 0x1C1C1E;
+
+        // Case A: Glyph on transparent background (most AdaptiveIconDrawable foregrounds)
+        if (!s.solidBackground) {
+            if (isColorful(px, width, height, adaptiveLayer)) {
+                // Keep real brand colors! Gently lift ultra-dark pixels when placed on a dark surface.
+                if (darkSurface && s.avgLum < 75.0) {
+                    for (int i = 0; i < px.length; i++) {
+                        int c = px[i];
+                        int a = c >>> 24;
+                        if (a == 0) continue;
+                        px[i] = (a << 24) | liftForDarkSurface(c & 0xFFFFFF);
+                    }
+                }
+                return;
+            }
+            // Achromatic foreground (white Phone on green bg, white Instagram camera on rainbow bg,
+            // black X on white bg): pull native brand gradient or brand color from background!
+            if (bgPx != null && bgPx.length == px.length && isColorfulGradient(bgPx, width, height)) {
+                for (int i = 0; i < px.length; i++) {
+                    int c = px[i];
+                    int a = c >>> 24;
+                    if (a == 0) continue;
+                    int l = s.invert ? (255 - lum(c)) : lum(c);
+                    int brand = liftForDarkSurface(bgPx[i] & 0xFFFFFF);
+                    int col = mix(mix(brand, 0x000000, 140), brand, Math.min(255, 85 + (l * 170) / 255));
+                    px[i] = (a << 24) | col;
+                }
+                return;
+            }
+            int brand = (bgPx != null) ? extractBrandColor(bgPx, width, height) : -1;
+            int glyphColor = brand >= 0 ? brand : neutralGlyph;
+            apply(px, width, height, darkSurface ? 0x1C1C1E : 0xF2F2F7, glyphColor, adaptiveLayer, false);
+            return;
+        }
+
+        // Case B: Solid-plate icon (e.g. Instagram full-bleed, Rust+, Faceit, dm, Lidl Plus, banks)
+        boolean plateIsGradient = isColorfulGradient(px, width, height);
+        int plateBrand = extractBrandColor(px, width, height);
+
+        // Compute alpha cutout mask of the foreground glyph from the solid plate
+        int[] maskBuf = px.clone();
+        apply(maskBuf, width, height, 0x000000, 0xFFFFFF, adaptiveLayer, true);
+
+        // Check whether the extracted glyph itself carries original brand colors (e.g. dm, Google, Lidl Plus)
+        long fgW = 0, fgSatSum = 0, fgVibW = 0;
+        for (int i = 0; i < px.length; i++) {
+            int ma = maskBuf[i] >>> 24;
+            if (ma < 96) continue;
+            int sc = sat(px[i]);
+            fgW += ma;
+            fgSatSum += (long) sc * ma;
+            if (sc >= 75 && lum(px[i]) >= 28) fgVibW += ma;
+        }
+        boolean extractedGlyphIsColorful = fgW > 0 && ((fgSatSum / (double) fgW) >= 48.0 || (fgVibW / (double) fgW) >= 0.14);
+
+        for (int i = 0; i < px.length; i++) {
+            int cutAlpha = maskBuf[i] >>> 24;
+            if (cutAlpha == 0) {
+                px[i] = 0;
+                continue;
+            }
+            int orig = px[i] & 0xFFFFFF;
+            if (extractedGlyphIsColorful) {
+                // Keep real original colors of the logo (boosted slightly if very dark on dark bg)
+                int col = (darkSurface && lum(0xFF000000 | orig) < 62) ? liftForDarkSurface(orig) : orig;
+                px[i] = (cutAlpha << 24) | col;
+            } else if (plateIsGradient && s.whiteGlyphOnGradient) {
+                // Rainbow plate + white camera (Instagram) -> rainbow camera on dark/glass!
+                // Sample nearby gradient color from border/brand fallback if pixel itself is white
+                int col = plateBrand >= 0 ? plateBrand : neutralGlyph;
+                if (bgPx != null && bgPx.length == px.length && sat(bgPx[i]) >= 60) {
+                    col = liftForDarkSurface(bgPx[i] & 0xFFFFFF);
+                } else {
+                    int y = i / width;
+                    int x = i % width;
+                    // Sample color radially outward from edge along same diagonal
+                    int sx = x < width / 2 ? 2 : width - 3;
+                    int sy = y < height / 2 ? 2 : height - 3;
+                    int edgeCol = px[sy * width + sx] & 0xFFFFFF;
+                    if (sat(0xFF000000 | edgeCol) >= 60) {
+                        col = liftForDarkSurface(edgeCol);
+                    }
+                }
+                px[i] = (cutAlpha << 24) | col;
+            } else if (plateBrand >= 0) {
+                // Colored plate + white/black glyph (Rust+ red/black, Faceit orange/black, WhatsApp green/white)
+                // -> brand-colored glyph on dark/glass!
+                px[i] = (cutAlpha << 24) | plateBrand;
+            } else {
+                // Pure monochrome plate (black logo on white plate) -> crisp white/dark glyph
+                px[i] = (cutAlpha << 24) | neutralGlyph;
+            }
+        }
+    }
+
+    /** Lifts overly dark saturated colors so they pop cleanly on dark/glass surfaces without washing hue. */
+    public static int liftForDarkSurface(int rgb) {
+        int r = (rgb >> 16) & 0xFF;
+        int g = (rgb >> 8) & 0xFF;
+        int b = rgb & 0xFF;
+        int max = Math.max(r, Math.max(g, b));
+        if (max == 0) return 0xE5E5EA;
+        if (max < 210) {
+            // Scale brightness up preserving exact hue & saturation
+            int scale = (225 * 256) / Math.max(1, max);
+            r = Math.min(255, (r * scale) >> 8);
+            g = Math.min(255, (g * scale) >> 8);
+            b = Math.min(255, (b * scale) >> 8);
+        }
+        // Gentle lift if luminance is still low (e.g. deep pure blue #0030E0)
+        int out = (r << 16) | (g << 8) | b;
+        if (lum(0xFF000000 | out) < 75) {
+            out = mix(out, 0xFFFFFF, 55);
+        }
+        return out;
     }
 
     private static int percentile(long[] hist, long total, double frac) {

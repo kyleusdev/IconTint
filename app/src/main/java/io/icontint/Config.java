@@ -1,5 +1,6 @@
 package io.icontint;
 
+import android.content.Context;
 import de.robv.android.xposed.XSharedPreferences;
 import java.lang.reflect.Method;
 
@@ -7,12 +8,17 @@ import java.lang.reflect.Method;
  * Unified configuration reader for both system properties (`debug.icontint.*`)
  * and LSPosed XSharedPreferences (persisted across reboots by SettingsActivity).
  *
- * Styles:
- *   0 = dark         (iOS 18 Dark #1C1C1E)
- *   1 = glass_dark   (iOS 26 Dark Liquid Glass)
- *   2 = glass_clear  (iOS 26 Clear Liquid Glass)
+ * Background styles (`debug.icontint.style`):
+ *   0 = dark         (Solid custom background, default #1C1C1E)
+ *   1 = glass_dark   (iOS 26 Dark Liquid Glass — tinted with custom bg color)
+ *   2 = glass_clear  (iOS 26 Clear Liquid Glass — crystal translucent)
  *   3 = glass_tinted (Colored Translucent Liquid Glass)
  *   4 = amoled       (Pure Black #000000)
+ *
+ * Glyph color modes (`debug.icontint.mode`):
+ *   0 = tinted       (Monochrome/tinted in chosen color)
+ *   1 = wallpaper    (Auto Material You color from live wallpaper)
+ *   2 = original     (Native app brand colors on dark/custom/glass background, like iOS Dark)
  */
 public final class Config {
     public static final String MODULE_PACKAGE = "io.icontint";
@@ -21,6 +27,7 @@ public final class Config {
     public static final String PROP_COLOR = "debug.icontint.color";
     public static final String PROP_BG = "debug.icontint.bg";
     public static final String PROP_ENABLED = "debug.icontint.enabled";
+    public static final String PROP_MODE = "debug.icontint.mode";
     public static final String PROP_AUTO_WALLPAPER = "debug.icontint.wallpaper";
     public static final String PROP_STYLE = "debug.icontint.style";
     public static final String PROP_ALPHA = "debug.icontint.alpha";
@@ -29,6 +36,7 @@ public final class Config {
 
     public static final String KEY_COLOR = "color";
     public static final String KEY_BG = "bg";
+    public static final String KEY_COLOR_MODE = "color_mode";
     public static final String KEY_AUTO_WALLPAPER = "auto_wallpaper";
     public static final String KEY_STYLE = "style";
     public static final String KEY_ALPHA = "alpha";
@@ -45,30 +53,34 @@ public final class Config {
     public static final int STYLE_GLASS_TINTED = 3;
     public static final int STYLE_AMOLED = 4;
 
+    public static final int COLOR_MODE_TINTED = 0;
+    public static final int COLOR_MODE_WALLPAPER = 1;
+    public static final int COLOR_MODE_ORIGINAL = 2;
+
     private static volatile Method sSysPropGet;
     private static volatile boolean sSysPropResolved;
     private static volatile XSharedPreferences sPrefs;
-    private static volatile android.content.Context sAppContext;
+    private static volatile Context sAppContext;
 
-    public static void attachContext(android.content.Context ctx) {
+    private Config() {}
+
+    public static void attachContext(Context ctx) {
         if (ctx != null) {
             sAppContext = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         }
     }
 
-    private Config() {}
-
     public static int defaultOpacityForStyle(int style) {
-        if (style == STYLE_GLASS_CLEAR) return 28;
-        if (style == STYLE_GLASS_TINTED) return 48;
-        if (style == STYLE_GLASS_DARK) return 58;
+        if (style == STYLE_GLASS_CLEAR) return 26;
+        if (style == STYLE_GLASS_TINTED) return 46;
+        if (style == STYLE_GLASS_DARK) return 54;
         return 100;
     }
 
     public static int defaultRimForStyle(int style) {
-        if (style == STYLE_GLASS_CLEAR) return 95;
-        if (style == STYLE_GLASS_DARK || style == STYLE_GLASS_TINTED) return 85;
-        if (style == STYLE_DARK) return 35;
+        if (style == STYLE_GLASS_CLEAR) return 96;
+        if (style == STYLE_GLASS_DARK || style == STYLE_GLASS_TINTED) return 86;
+        if (style == STYLE_DARK) return 28;
         return 0;
     }
 
@@ -88,14 +100,31 @@ public final class Config {
         }
     }
 
+    public static String colorModeToName(int mode) {
+        switch (mode) {
+            case COLOR_MODE_WALLPAPER: return "wallpaper";
+            case COLOR_MODE_ORIGINAL: return "original";
+            default: return "tinted";
+        }
+    }
+
     public static int parseStyle(String raw, int fallback) {
         if (raw == null || raw.isEmpty()) return fallback;
         String s = raw.trim().toLowerCase();
-        if ("0".equals(s) || "dark".equals(s) || "iphone".equals(s)) return STYLE_DARK;
+        if ("0".equals(s) || "dark".equals(s) || "solid".equals(s) || "iphone".equals(s)) return STYLE_DARK;
         if ("1".equals(s) || "glass_dark".equals(s) || "dark_glass".equals(s)) return STYLE_GLASS_DARK;
         if ("2".equals(s) || "glass_clear".equals(s) || "clear".equals(s) || "glass".equals(s)) return STYLE_GLASS_CLEAR;
         if ("3".equals(s) || "glass_tinted".equals(s) || "tinted_glass".equals(s)) return STYLE_GLASS_TINTED;
         if ("4".equals(s) || "amoled".equals(s) || "black".equals(s)) return STYLE_AMOLED;
+        return fallback;
+    }
+
+    public static int parseColorMode(String raw, int fallback) {
+        if (raw == null || raw.isEmpty()) return fallback;
+        String s = raw.trim().toLowerCase();
+        if ("0".equals(s) || "tinted".equals(s) || "tint".equals(s)) return COLOR_MODE_TINTED;
+        if ("1".equals(s) || "wallpaper".equals(s) || "auto".equals(s) || "monet".equals(s)) return COLOR_MODE_WALLPAPER;
+        if ("2".equals(s) || "original".equals(s) || "color".equals(s) || "colorful".equals(s)) return COLOR_MODE_ORIGINAL;
         return fallback;
     }
 
@@ -111,6 +140,7 @@ public final class Config {
 
     public static final class Snapshot {
         public final boolean enabled;
+        public final int colorMode;
         public final boolean autoWallpaper;
         public final int tint;
         public final int bg;
@@ -119,17 +149,18 @@ public final class Config {
         public final int rimPct;
         public final String signature;
 
-        public Snapshot(boolean enabled, boolean autoWallpaper, int tint, int bg, int style,
+        public Snapshot(boolean enabled, int colorMode, int tint, int bg, int style,
                         int opacityPct, int rimPct, String rev) {
             this.enabled = enabled;
-            this.autoWallpaper = autoWallpaper;
+            this.colorMode = colorMode;
+            this.autoWallpaper = (colorMode == COLOR_MODE_WALLPAPER);
             this.tint = tint & 0xFFFFFF;
             this.bg = bg & 0xFFFFFF;
             this.style = style;
             this.opacityPct = opacityPct;
             this.rimPct = rimPct;
-            this.signature = "v3|" + (enabled ? "1" : "0")
-                    + "|" + (autoWallpaper ? "W" : "M")
+            this.signature = "v5|" + (enabled ? "1" : "0")
+                    + "|" + colorMode
                     + "|" + style
                     + "|" + opacityPct
                     + "|" + rimPct
@@ -138,13 +169,18 @@ public final class Config {
                     + "|" + (rev == null ? "" : rev);
         }
 
-        public Snapshot(boolean enabled, int tint, int bg, int style,
+        public Snapshot(boolean enabled, boolean autoWallpaper, int tint, int bg, int style,
                         int opacityPct, int rimPct, String rev) {
-            this(enabled, false, tint, bg, style, opacityPct, rimPct, rev);
+            this(enabled, autoWallpaper ? COLOR_MODE_WALLPAPER : COLOR_MODE_TINTED,
+                    tint, bg, style, opacityPct, rimPct, rev);
         }
 
         public boolean isGlass() {
             return isGlassStyle(style);
+        }
+
+        public boolean isOriginalColors() {
+            return colorMode == COLOR_MODE_ORIGINAL;
         }
     }
 
@@ -152,7 +188,7 @@ public final class Config {
     public static Snapshot readForHook() {
         XSharedPreferences prefs = getPrefs();
         boolean prefEnabled = true;
-        boolean prefAutoWp = false;
+        int prefColorMode = COLOR_MODE_TINTED;
         int prefColor = DEFAULT_TINT;
         int prefBg = DEFAULT_BG;
         int prefStyle = STYLE_DARK;
@@ -166,7 +202,9 @@ public final class Config {
                     prefs.reload();
                 }
                 prefEnabled = prefs.getBoolean(KEY_ENABLED, true);
-                prefAutoWp = prefs.getBoolean(KEY_AUTO_WALLPAPER, false);
+                boolean legacyAuto = prefs.getBoolean(KEY_AUTO_WALLPAPER, false);
+                prefColorMode = prefs.getInt(KEY_COLOR_MODE,
+                        legacyAuto ? COLOR_MODE_WALLPAPER : COLOR_MODE_TINTED);
                 prefColor = Tint.parseHexColor(prefs.getString(KEY_COLOR, null), DEFAULT_TINT);
                 prefBg = Tint.parseHexColor(prefs.getString(KEY_BG, null), DEFAULT_BG);
                 prefStyle = prefs.getInt(KEY_STYLE, STYLE_DARK);
@@ -190,22 +228,25 @@ public final class Config {
             enabled = false;
         }
 
-        boolean autoWp = prefAutoWp;
+        int colorMode = parseColorMode(getSystemProp(PROP_MODE), prefColorMode);
         String propAuto = getSystemProp(PROP_AUTO_WALLPAPER);
-        if ("1".equals(propAuto) || "true".equalsIgnoreCase(propAuto) || "on".equalsIgnoreCase(propAuto)) {
-            autoWp = true;
-        } else if ("0".equals(propAuto) || "false".equalsIgnoreCase(propAuto) || "off".equalsIgnoreCase(propAuto)) {
-            autoWp = false;
+        if ("1".equals(propAuto) || "true".equalsIgnoreCase(propAuto)) {
+            colorMode = COLOR_MODE_WALLPAPER;
         }
         if ("auto".equalsIgnoreCase(propColor) || "wallpaper".equalsIgnoreCase(propColor)) {
-            autoWp = true;
-        } else if (Tint.parseHexColor(propColor, -1) >= 0) {
-            // Explicit manual 6-digit hex in `debug.icontint.color` always takes priority
-            autoWp = false;
+            colorMode = COLOR_MODE_WALLPAPER;
+        } else if ("original".equalsIgnoreCase(propColor) || "colorful".equalsIgnoreCase(propColor)) {
+            colorMode = COLOR_MODE_ORIGINAL;
+        } else if (Tint.parseHexColor(propColor, -1) >= 0 && getSystemProp(PROP_MODE).isEmpty()) {
+            // Explicit manual 6-digit hex in debug.icontint.color activates tinted mode
+            colorMode = COLOR_MODE_TINTED;
         }
 
         int manualTint = Tint.parseHexColor(propColor, prefColor);
-        int tint = autoWp ? WallpaperColorExtractor.resolveAccent(sAppContext, manualTint) : manualTint;
+        int tint = (colorMode == COLOR_MODE_WALLPAPER)
+                ? WallpaperColorExtractor.resolveAccent(sAppContext, manualTint)
+                : manualTint;
+
         int bg = Tint.parseHexColor(getSystemProp(PROP_BG), prefBg);
         int style = parseStyle(getSystemProp(PROP_STYLE), prefStyle);
         int fallbackAlpha = prefAlpha >= 10 ? prefAlpha : defaultOpacityForStyle(style);
@@ -216,7 +257,7 @@ public final class Config {
         String propRev = getSystemProp(PROP_REV);
         String rev = (propRev != null && !propRev.isEmpty()) ? propRev : prefRev;
 
-        return new Snapshot(enabled, autoWp, tint, bg, style, alpha, rim, rev);
+        return new Snapshot(enabled, colorMode, tint, bg, style, alpha, rim, rev);
     }
 
     /** Reads a system property via reflection without crashing on hidden-API or missing classes. */

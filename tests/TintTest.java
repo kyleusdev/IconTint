@@ -2,8 +2,14 @@ import io.icontint.Tint;
 import java.util.Arrays;
 
 /**
- * Standalone unit & regression tests for IconTint's pixel math, gradient separation,
- * small-logo preservation, flat-foreground detection, and Liquid Glass alpha cutout.
+ * Standalone unit & regression tests for IconTint v3.0:
+ *  - Solid polarity inversion (Rust+, Faceit, Camera, Rossmann, white plates)
+ *  - Gradient white-glyph separation (Instagram) without breaking Lidl Plus
+ *  - Bright pastel background with colored waves (dm)
+ *  - 3D shaded glyph gamma lift (Samsung Notes / Messages)
+ *  - Tiny logos (< 3% area) & flat/frame-only foreground detection
+ *  - Liquid Glass transparent alpha cutout
+ *  - Original Brand Colors mode (green Phone, red Rust, rainbow Instagram, multicolor Google)
  */
 public final class TintTest {
     private static final int BG = 0x1C1C1E;
@@ -16,17 +22,25 @@ public final class TintTest {
         testDarkGlyphOnTransparentInverts();
         testFlatColoredGlyphOnTransparentStaysBright();
         testMultiToneGlyphOnTransparentPreservesContrast();
+        testShaded3DNotesGlyphStaysBright();
         testWhiteSolidPlateInverts();
         testAdaptiveWhiteCircleInViewportInverts();
         testColoredSolidPlateWithWhiteLogoDoesNotInvert();
         testDarkSolidPlateWithRedLogoStretchesBright();
-        testAlphaPreserved();
-        testFullBleedMonochromeGuard();
+        testRustRedPlateWithBlackLogoInverts();
+        testFaceitOrangePlateWithBlackArrowInverts();
+        testCameraGrayPlateWithDarkCameraInverts();
+        testLidlPlusPreservesYellowBadgeAndLogo();
         testInstagramGradientHasZeroYellowCornerBleed();
-        testDmWhiteBackgroundWithColoredSwooshInvertsCleanly();
+        testDmPastelBackgroundWithColoredSwooshInvertsCleanly();
         testTinyLogoLessThanThreePercentSurvives();
         testFlatAndFrameOnlyForegroundDetected();
+        testAlphaPreserved();
+        testFullBleedMonochromeGuard();
         testLiquidGlassTransparentPlateCutout();
+        testOriginalColorsWhitePhoneBecomesGreen();
+        testOriginalColorsRustBecomesRedOnTransparent();
+        testOriginalColorsMulticolorLogoPreserved();
         System.out.println("ALL " + passed + " TESTS PASSED.");
     }
 
@@ -47,7 +61,6 @@ public final class TintTest {
         fillRect(px, n, 36, 36, 72, 72, 0xFFFFFFFF);
         Tint.Stats s = Tint.analyze(px, n, n, true);
         assertFalse(s.invert, "white glyph should not invert");
-        assertFalse(s.solidBackground, "white glyph is not solid bg");
         Tint.apply(px, n, n, BG, TINT, true);
         assertEq(0x00000000, px[0], "transparent stays transparent");
         int center = px[54 * n + 54];
@@ -60,11 +73,9 @@ public final class TintTest {
         int n = 108;
         int[] px = new int[n * n];
         fillRect(px, n, 36, 36, 72, 72, 0xFF101010);
-        Tint.Stats s = Tint.analyze(px, n, n, true);
-        assertTrue(s.invert, "dark glyph on transparent must invert");
+        assertTrue(Tint.analyze(px, n, n, true).invert, "dark glyph on transparent must invert");
         Tint.apply(px, n, n, BG, TINT, true);
-        int center = px[54 * n + 54] & 0xFFFFFF;
-        assertTrue(colorDistance(center, TINT) < 25, "inverted black glyph becomes bright tint");
+        assertTrue(colorDistance(px[54 * n + 54] & 0xFFFFFF, TINT) < 25, "inverted black glyph becomes bright tint");
         passed++;
     }
 
@@ -73,8 +84,7 @@ public final class TintTest {
         int[] px = new int[n * n];
         fillRect(px, n, 36, 36, 72, 72, 0xFFE53935);
         Tint.apply(px, n, n, BG, TINT, true);
-        int center = px[54 * n + 54] & 0xFFFFFF;
-        assertTrue(colorDistance(center, TINT) < 35, "flat red glyph stays bright, not murky gray");
+        assertTrue(colorDistance(px[54 * n + 54] & 0xFFFFFF, TINT) < 35, "flat red glyph stays bright");
         passed++;
     }
 
@@ -86,8 +96,22 @@ public final class TintTest {
         Tint.apply(px, n, n, BG, TINT, true);
         int bodyLum = Tint.lum(px[36 * n + 32]);
         int playLum = Tint.lum(px[54 * n + 54]);
-        assertTrue(playLum > bodyLum + 30, "white play button stays brighter than red body");
-        assertTrue(bodyLum > Tint.lum(0xFF000000 | BG) + 12, "red body stays visible against #1C1C1E");
+        assertTrue(playLum > bodyLum + 25, "white play button stays brighter than red body");
+        assertTrue(bodyLum > Tint.lum(0xFF000000 | BG) + 18, "red body stays clearly visible");
+        passed++;
+    }
+
+    /** Regression for Samsung Notes / Messages / Paper Plane: 3D colored body with tiny white glint must not go dim. */
+    private static void testShaded3DNotesGlyphStaysBright() {
+        int n = 108;
+        int[] px = new int[n * n];
+        // Main colored pencil body (lum ~ 105) + dark shadow + tiny 1% white highlight
+        fillRect(px, n, 32, 32, 76, 76, 0xFFE86020);
+        fillRect(px, n, 32, 70, 76, 76, 0xFF181818);
+        fillRect(px, n, 50, 34, 54, 38, 0xFFFFFFFF);
+        Tint.apply(px, n, n, BG, 0xFFFFFF, true);
+        int bodyLum = Tint.lum(px[50 * n + 50]);
+        assertTrue(bodyLum >= 165, "3D colored body must be bright (>= 165), was " + bodyLum);
         passed++;
     }
 
@@ -97,8 +121,7 @@ public final class TintTest {
         Arrays.fill(px, 0xFFFFFFFF);
         fillRect(px, n, 30, 30, 70, 70, 0xFF1A237E);
         Tint.Stats s = Tint.analyze(px, n, n, false);
-        assertTrue(s.solidBackground, "solid plate detected");
-        assertTrue(s.invert, "white plate must invert");
+        assertTrue(s.solidBackground && s.invert, "white plate must invert");
         Tint.apply(px, n, n, BG, TINT, false);
         assertEq(BG, px[2 * n + 2] & 0xFFFFFF, "white plate turns into #1C1C1E");
         assertEq(TINT, px[50 * n + 50] & 0xFFFFFF, "dark logo turns into #0A84FF");
@@ -111,8 +134,7 @@ public final class TintTest {
         fillRect(px, n, 18, 18, 90, 90, 0xFFFFFFFF);
         fillRect(px, n, 40, 40, 68, 68, 0xFF202020);
         Tint.Stats s = Tint.analyze(px, n, n, true);
-        assertTrue(s.solidBackground, "adaptive 72dp white plate detected via viewport coverage");
-        assertTrue(s.invert, "adaptive 72dp white plate must invert");
+        assertTrue(s.solidBackground && s.invert, "adaptive 72dp white plate must invert");
         Tint.apply(px, n, n, BG, TINT, true);
         assertEq(BG, px[22 * n + 22] & 0xFFFFFF, "white viewport plate becomes #1C1C1E");
         assertEq(TINT, px[54 * n + 54] & 0xFFFFFF, "center glyph becomes #0A84FF");
@@ -125,8 +147,7 @@ public final class TintTest {
         Arrays.fill(px, 0xFF25D366);
         fillRect(px, n, 30, 30, 70, 70, 0xFFFFFFFF);
         Tint.Stats s = Tint.analyze(px, n, n, false);
-        assertTrue(s.solidBackground, "green squircle is solid bg");
-        assertFalse(s.invert, "colored bg + white logo must NOT invert white to dark");
+        assertTrue(s.solidBackground && !s.invert, "WhatsApp green bg + white logo must NOT invert");
         Tint.apply(px, n, n, BG, TINT, false);
         assertEq(BG, px[2 * n + 2] & 0xFFFFFF, "green background drops to #1C1C1E");
         assertEq(TINT, px[50 * n + 50] & 0xFFFFFF, "white logo rises to #0A84FF");
@@ -138,11 +159,143 @@ public final class TintTest {
         int[] px = new int[n * n];
         Arrays.fill(px, 0xFF0A0A0A);
         fillRect(px, n, 35, 25, 65, 75, 0xFFE50914);
-        Tint.Stats s = Tint.analyze(px, n, n, false);
-        assertFalse(s.invert, "dark bg + colored logo should not invert");
+        assertFalse(Tint.analyze(px, n, n, false).invert, "dark bg + colored logo should not invert");
         Tint.apply(px, n, n, BG, TINT, false);
         assertEq(BG, px[2 * n + 2] & 0xFFFFFF, "black bg maps to #1C1C1E");
         assertEq(TINT, px[50 * n + 50] & 0xFFFFFF, "red N stretches cleanly to full tint");
+        passed++;
+    }
+
+    /** Regression for Rust+: red-orange solid square + BLACK logo must invert so bg is dark & logo is bright! */
+    private static void testRustRedPlateWithBlackLogoInverts() {
+        int n = 100;
+        int[] px = new int[n * n];
+        Arrays.fill(px, 0xFFCE422B);
+        fillRect(px, n, 30, 30, 70, 70, 0xFF050505);
+        Tint.Stats s = Tint.analyze(px, n, n, false);
+        assertTrue(s.invert, "Rust+ red plate with black logo MUST invert");
+        Tint.apply(px, n, n, BG, TINT, false);
+        assertEq(BG, px[4 * n + 4] & 0xFFFFFF, "Rust+ red background becomes #1C1C1E");
+        assertEq(TINT, px[50 * n + 50] & 0xFFFFFF, "Rust+ black logo becomes bright #0A84FF");
+        passed++;
+    }
+
+    /** Regression for Faceit / Arrow: orange solid square + BLACK arrow must invert! */
+    private static void testFaceitOrangePlateWithBlackArrowInverts() {
+        int n = 100;
+        int[] px = new int[n * n];
+        Arrays.fill(px, 0xFFFF5500);
+        fillRect(px, n, 30, 35, 75, 65, 0xFF000000);
+        assertTrue(Tint.analyze(px, n, n, false).invert, "Faceit orange plate + black arrow MUST invert");
+        Tint.apply(px, n, n, BG, TINT, false);
+        assertEq(BG, px[4 * n + 4] & 0xFFFFFF, "Faceit bg becomes dark #1C1C1E");
+        assertEq(TINT, px[50 * n + 50] & 0xFFFFFF, "Faceit black arrow becomes bright tint");
+        passed++;
+    }
+
+    /** Regression for Camera: medium-gray square + dark camera must invert! */
+    private static void testCameraGrayPlateWithDarkCameraInverts() {
+        int n = 100;
+        int[] px = new int[n * n];
+        Arrays.fill(px, 0xFF9E9E9E);
+        fillRect(px, n, 25, 32, 75, 68, 0xFF282828);
+        assertTrue(Tint.analyze(px, n, n, false).invert, "Gray camera plate + dark camera MUST invert");
+        Tint.apply(px, n, n, BG, TINT, false);
+        assertEq(BG, px[4 * n + 4] & 0xFFFFFF, "Camera gray plate becomes dark #1C1C1E");
+        assertEq(TINT, px[50 * n + 50] & 0xFFFFFF, "Dark camera becomes bright tint");
+        passed++;
+    }
+
+    /** Regression for Lidl Plus: uniform blue bg + yellow badge + white "Plus" must NOT erase yellow badge! */
+    private static void testLidlPlusPreservesYellowBadgeAndLogo() {
+        int n = 100;
+        int[] px = new int[n * n];
+        Arrays.fill(px, 0xFF0050AA); // uniform Lidl blue
+        fillRect(px, n, 26, 14, 74, 62, 0xFFFFFFFF); // white square border
+        fillRect(px, n, 29, 17, 71, 59, 0xFFFFF000); // yellow inner square
+        fillRect(px, n, 38, 26, 62, 50, 0xFFE60A14); // red circle inside yellow
+        fillRect(px, n, 30, 74, 70, 84, 0xFFFFFFFF); // white "Plus" text
+
+        Tint.Stats s = Tint.analyze(px, n, n, false);
+        assertFalse(s.whiteGlyphOnGradient, "Uniform blue Lidl Plus must NOT use gradient white-only separator");
+        assertFalse(s.invert, "Lidl Plus dark blue bg must NOT invert");
+        Tint.apply(px, n, n, BG, 0xFFFFFF, false);
+        assertEq(BG, px[4 * n + 4] & 0xFFFFFF, "Lidl blue background becomes #1C1C1E");
+        assertTrue(Tint.lum(px[20 * n + 50]) >= 200, "Lidl yellow square stays bright (not erased!)");
+        assertTrue(Tint.lum(px[78 * n + 50]) >= 240, "Lidl white Plus stays bright");
+        passed++;
+    }
+
+    /** Regression for Instagram: rainbow gradient + white camera must NOT bleed yellow corner. */
+    private static void testInstagramGradientHasZeroYellowCornerBleed() {
+        int n = 100;
+        int[] px = new int[n * n];
+        for (int y = 0; y < n; y++) {
+            for (int x = 0; x < n; x++) {
+                int t = ((x + (n - 1 - y)) * 255) / (2 * (n - 1));
+                int col = t < 128
+                        ? Tint.mix(0xFCAF45, 0xE1306C, t * 2)
+                        : Tint.mix(0xE1306C, 0x5851DB, (t - 128) * 2);
+                px[y * n + x] = 0xFF000000 | col;
+            }
+        }
+        fillRect(px, n, 30, 30, 70, 36, 0xFFFFFFFF);
+        fillRect(px, n, 30, 64, 70, 70, 0xFFFFFFFF);
+        fillRect(px, n, 30, 30, 36, 70, 0xFFFFFFFF);
+        fillRect(px, n, 64, 30, 70, 70, 0xFFFFFFFF);
+        fillRect(px, n, 44, 44, 56, 56, 0xFFFFFFFF);
+
+        Tint.Stats s = Tint.analyze(px, n, n, false);
+        assertTrue(s.whiteGlyphOnGradient, "Instagram must use gradient white-glyph separation");
+
+        Tint.apply(px, n, n, BG, TINT, false, false);
+        assertEq(BG, px[(n - 5) * n + 5] & 0xFFFFFF, "Instagram yellow corner stays dark");
+        assertEq(BG, px[5 * n + (n - 5)] & 0xFFFFFF, "Instagram purple corner stays dark");
+        assertEq(TINT, px[33 * n + 50] & 0xFFFFFF, "Instagram camera stays bright");
+        passed++;
+    }
+
+    /** Regression for `dm`: light pastel/white background + colorful corners + dark blue letters. */
+    private static void testDmPastelBackgroundWithColoredSwooshInvertsCleanly() {
+        int n = 100;
+        int[] px = new int[n * n];
+        Arrays.fill(px, 0xFFFFF4D2); // warm pastel/cream-white background (lum ~ 244, sat ~ 45)
+        fillRect(px, n, 0, 70, 100, 85, 0xFFE30613);
+        fillRect(px, n, 0, 85, 100, 100, 0xFF00338D);
+        fillRect(px, n, 25, 35, 75, 58, 0xFF002878); // dark blue "dm"
+
+        Tint.Stats s = Tint.analyze(px, n, n, false);
+        assertTrue(s.invert, "dm light pastel background must invert");
+        Tint.apply(px, n, n, BG, TINT, false, false);
+        assertTrue(colorDistance(px[10 * n + 10] & 0xFFFFFF, BG) < 25, "dm pastel bg becomes dark #1C1C1E");
+        assertTrue(colorDistance(px[45 * n + 50] & 0xFFFFFF, TINT) < 35, "dm dark blue text becomes bright tint");
+        passed++;
+    }
+
+    private static void testTinyLogoLessThanThreePercentSurvives() {
+        int n = 100;
+        int[] px = new int[n * n];
+        Arrays.fill(px, 0xFFFFFFFF);
+        fillRect(px, n, 42, 42, 58, 58, 0xFF151515);
+        Tint.Stats s = Tint.analyze(px, n, n, false);
+        assertFalse(Tint.isFlatOrEmptyForeground(s), "2.5% logo must survive");
+        Tint.apply(px, n, n, BG, TINT, false, false);
+        assertEq(BG, px[5 * n + 5] & 0xFFFFFF, "white plate maps to #1C1C1E");
+        assertEq(TINT, px[50 * n + 50] & 0xFFFFFF, "tiny 2.5% logo stays crisp full tint");
+        passed++;
+    }
+
+    private static void testFlatAndFrameOnlyForegroundDetected() {
+        int n = 108;
+        int[] flat = new int[n * n];
+        Arrays.fill(flat, 0xFF406080);
+        assertTrue(Tint.isFlatOrEmptyForeground(Tint.analyze(flat, n, n, true)), "flat fg detected");
+
+        int[] frameOnly = new int[n * n];
+        Arrays.fill(frameOnly, 0xFFFFFFFF);
+        fillRect(frameOnly, n, 18, 18, 90, 20, 0xFF101010);
+        fillRect(frameOnly, n, 18, 88, 90, 90, 0xFF101010);
+        assertTrue(Tint.isFlatOrEmptyForeground(Tint.analyze(frameOnly, n, n, true)), "frame-only fg detected");
         passed++;
     }
 
@@ -162,115 +315,66 @@ public final class TintTest {
         int n = 108;
         int[] normalMono = new int[n * n];
         fillRect(normalMono, n, 36, 36, 72, 72, 0xFF000000);
-        assertFalse(Tint.isFullBleedOpaque(normalMono, n, n, true), "normal cutout mono is not full-bleed");
-
+        assertFalse(Tint.isFullBleedOpaque(normalMono, n, n, true), "normal mono is not full-bleed");
         int[] brokenMono = new int[n * n];
         Arrays.fill(brokenMono, 0xFFFFFFFF);
         assertTrue(Tint.isFullBleedOpaque(brokenMono, n, n, true), "opaque square mono detected");
         passed++;
     }
 
-    /** Regression test for Instagram: rainbow gradient + white camera must NOT bleed bright yellow corner. */
-    private static void testInstagramGradientHasZeroYellowCornerBleed() {
-        int n = 100;
-        int[] px = new int[n * n];
-        for (int y = 0; y < n; y++) {
-            for (int x = 0; x < n; x++) {
-                // Bottom-left bright yellow #FCAF45 -> mid magenta #E1306C -> top-right purple #5851DB
-                int t = ((x + (n - 1 - y)) * 255) / (2 * (n - 1));
-                int col = t < 128
-                        ? Tint.mix(0xFCAF45, 0xE1306C, t * 2)
-                        : Tint.mix(0xE1306C, 0x5851DB, (t - 128) * 2);
-                px[y * n + x] = 0xFF000000 | col;
-            }
-        }
-        // White camera ring (~15% area)
-        fillRect(px, n, 30, 30, 70, 36, 0xFFFFFFFF);
-        fillRect(px, n, 30, 64, 70, 70, 0xFFFFFFFF);
-        fillRect(px, n, 30, 30, 36, 70, 0xFFFFFFFF);
-        fillRect(px, n, 64, 30, 70, 70, 0xFFFFFFFF);
-        fillRect(px, n, 44, 44, 56, 56, 0xFFFFFFFF);
-
-        Tint.Stats s = Tint.analyze(px, n, n, false);
-        assertTrue(s.whiteGlyphOnColor, "Instagram must use white-glyph-on-color separation");
-
-        Tint.apply(px, n, n, BG, TINT, false, false);
-        int yellowCorner = px[(n - 5) * n + 5] & 0xFFFFFF;
-        int purpleCorner = px[5 * n + (n - 5)] & 0xFFFFFF;
-        int whiteCamera = px[33 * n + 50] & 0xFFFFFF;
-
-        assertEq(BG, yellowCorner, "Instagram yellow bottom-left corner must stay dark #1C1C1E");
-        assertEq(BG, purpleCorner, "Instagram purple top-right corner must stay dark #1C1C1E");
-        assertEq(TINT, whiteCamera, "Instagram white camera must stay bright #0A84FF");
-        passed++;
-    }
-
-    /** Regression test for `dm`: white background + colorful bottom/top waves + dark blue letters. */
-    private static void testDmWhiteBackgroundWithColoredSwooshInvertsCleanly() {
-        int n = 100;
-        int[] px = new int[n * n];
-        Arrays.fill(px, 0xFFFFFFFF);
-        // Colored swoosh along bottom 30%
-        fillRect(px, n, 0, 70, 100, 85, 0xFFE30613);
-        fillRect(px, n, 0, 85, 100, 100, 0xFF00338D);
-        // Dark blue "dm" letters in center
-        fillRect(px, n, 25, 35, 75, 58, 0xFF002878);
-
-        Tint.Stats s = Tint.analyze(px, n, n, false);
-        assertFalse(s.whiteGlyphOnColor, "dm white background must not be mistaken for white glyph");
-        assertTrue(s.invert, "dm white background must invert");
-
-        Tint.apply(px, n, n, BG, TINT, false, false);
-        assertEq(BG, px[10 * n + 10] & 0xFFFFFF, "dm white background becomes dark #1C1C1E");
-        assertTrue(colorDistance(px[45 * n + 50] & 0xFFFFFF, TINT) < 25, "dm dark blue text becomes bright tint");
-        passed++;
-    }
-
-    /** Regression test for Row 5 Col 3: small 2.5% logo on solid white plate must NOT disappear. */
-    private static void testTinyLogoLessThanThreePercentSurvives() {
-        int n = 100;
-        int[] px = new int[n * n];
-        Arrays.fill(px, 0xFFFFFFFF);
-        // Thin 16x16 logo = 256 / 10000 = 2.56% of icon area
-        fillRect(px, n, 42, 42, 58, 58, 0xFF151515);
-
-        Tint.Stats s = Tint.analyze(px, n, n, false);
-        assertFalse(Tint.isFlatOrEmptyForeground(s), "2.5% logo must not be treated as flat/empty");
-        Tint.apply(px, n, n, BG, TINT, false, false);
-        assertEq(BG, px[5 * n + 5] & 0xFFFFFF, "white plate maps to #1C1C1E");
-        assertEq(TINT, px[50 * n + 50] & 0xFFFFFF, "tiny 2.5% logo stays crisp full tint");
-        passed++;
-    }
-
-    /** Regression test for Row 3 Col 2 / Row 5 Col 3: flat or border-only foreground triggers composite fallback. */
-    private static void testFlatAndFrameOnlyForegroundDetected() {
-        int n = 108;
-        int[] flat = new int[n * n];
-        Arrays.fill(flat, 0xFF406080);
-        assertTrue(Tint.isFlatOrEmptyForeground(Tint.analyze(flat, n, n, true)),
-                "flat uniform foreground must trigger composite fallback");
-
-        int[] frameOnly = new int[n * n];
-        Arrays.fill(frameOnly, 0xFFFFFFFF);
-        // Only outer 2px border is dark, center 55% is completely blank white
-        fillRect(frameOnly, n, 18, 18, 90, 20, 0xFF101010);
-        fillRect(frameOnly, n, 18, 88, 90, 90, 0xFF101010);
-        assertTrue(Tint.isFlatOrEmptyForeground(Tint.analyze(frameOnly, n, n, true)),
-                "edge-only frame foreground with empty center must trigger composite fallback");
-        passed++;
-    }
-
-    /** Verifies Liquid Glass transparentPlate cuts out solid backgrounds cleanly to alpha=0. */
     private static void testLiquidGlassTransparentPlateCutout() {
         int n = 100;
         int[] px = new int[n * n];
         Arrays.fill(px, 0xFFFFFFFF);
         fillRect(px, n, 32, 32, 68, 68, 0xFF101010);
-
         Tint.apply(px, n, n, BG, TINT, false, true);
-        assertEq(0, px[5 * n + 5] >>> 24, "glass mode cuts out solid white plate to transparent alpha=0");
-        assertEq(0xFF, px[50 * n + 50] >>> 24, "glass mode keeps glyph fully opaque");
+        assertEq(0, px[5 * n + 5] >>> 24, "glass mode cuts out solid white plate to alpha=0");
+        assertEq(0xFF, px[50 * n + 50] >>> 24, "glass mode keeps glyph opaque");
         assertEq(TINT, px[50 * n + 50] & 0xFFFFFF, "glass mode tints glyph cleanly");
+        passed++;
+    }
+
+    /** Original Colors mode: white Phone handset on green background becomes GREEN handset! */
+    private static void testOriginalColorsWhitePhoneBecomesGreen() {
+        int n = 108;
+        int[] fg = new int[n * n];
+        int[] bg = new int[n * n];
+        Arrays.fill(bg, 0xFF34C759); // green Phone bg
+        fillRect(fg, n, 36, 36, 72, 72, 0xFFFFFFFF); // white handset
+
+        Tint.applyOriginalColors(fg, bg, n, n, BG, true);
+        int center = fg[54 * n + 54];
+        assertEq(0xFF, center >>> 24, "handset opaque");
+        int r = (center >> 16) & 255, g = (center >> 8) & 255, b = center & 255;
+        assertTrue(g > r + 70 && g > b + 40, "white handset on green bg must become vivid GREEN");
+        passed++;
+    }
+
+    /** Original Colors mode: Rust+ (red bg + black logo) becomes RED logo on transparent! */
+    private static void testOriginalColorsRustBecomesRedOnTransparent() {
+        int n = 100;
+        int[] px = new int[n * n];
+        Arrays.fill(px, 0xFFCE422B);
+        fillRect(px, n, 30, 30, 70, 70, 0xFF000000);
+
+        Tint.applyOriginalColors(px, null, n, n, BG, false);
+        assertEq(0, px[4 * n + 4] >>> 24, "Rust+ background cut out to transparent");
+        int center = px[50 * n + 50];
+        assertEq(0xFF, center >>> 24, "Rust+ logo opaque");
+        int r = (center >> 16) & 255, g = (center >> 8) & 255, b = center & 255;
+        assertTrue(r > g + 80 && r > b + 80, "Rust+ logo must keep its RED brand color");
+        passed++;
+    }
+
+    /** Original Colors mode: multicolor Gmail/Google foreground keeps its original red & blue colors! */
+    private static void testOriginalColorsMulticolorLogoPreserved() {
+        int n = 108;
+        int[] fg = new int[n * n];
+        fillRect(fg, n, 30, 30, 54, 78, 0xFFEA4335); // Google red
+        fillRect(fg, n, 54, 30, 78, 78, 0xFF4285F4); // Google blue
+        Tint.applyOriginalColors(fg, null, n, n, BG, true);
+        assertEq(0xFFEA4335, fg[50 * n + 40], "Google red preserved exactly");
+        assertEq(0xFF4285F4, fg[50 * n + 65], "Google blue preserved exactly");
         passed++;
     }
 

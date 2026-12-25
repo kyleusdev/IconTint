@@ -50,11 +50,17 @@ import java.util.Calendar;
 import java.util.List;
 
 /**
- * iPhone iOS 18 / iOS 26 Liquid Glass & Material You Icon Customizer for One UI Home.
+ * iPhone iOS 18 / iOS 26 Liquid Glass, Original Colors & Material You Icon Studio for One UI Home.
+ *
+ * Independent control over:
+ *  1. Background Style: Solid (custom color), Dark Glass, Clear Glass, Tinted Glass, AMOLED
+ *  2. Custom Background Color: swatches + Hue / Saturation / Brightness sliders + HEX
+ *  3. Liquid Glass Tuning: opacity (12%..95%) & Fresnel rim/sheen (0%..100%)
+ *  4. Glyph Color Mode: Tinted (custom), Material You (auto wallpaper), or Original Brand Colors
  */
 public final class SettingsActivity extends Activity {
 
-    private static final int[] PRESETS = new int[] {
+    private static final int[] TINT_PRESETS = new int[] {
         0xFFFFFF, // iOS 26 Clear Glass White
         0x0A84FF, // iOS Blue
         0x30D158, // iOS Mint
@@ -65,75 +71,113 @@ public final class SettingsActivity extends Activity {
         0xFFD60A  // iOS Gold
     };
 
+    private static final int[] BG_PRESETS = new int[] {
+        0x1C1C1E, // iPhone Dark
+        0x000000, // Pure Black
+        0x0E1B2E, // Midnight Blue
+        0x1F122A, // Deep Plum
+        0x0E2419, // Deep Forest
+        0x2B1117, // Dark Wine
+        0x2A2013, // Warm Bronze
+        0xECEFF5  // Frosted Light
+    };
+
     private static final String[] PREFERRED_PREVIEW_PKGS = new String[] {
+        "com.samsung.android.dialer",
         "com.android.settings",
         "com.sec.android.app.camera",
-        "com.sec.android.gallery3d",
         "com.android.chrome",
-        "com.samsung.android.messaging",
-        "com.samsung.android.dialer",
-        "com.sec.android.app.myfiles",
-        "org.telegram.messenger",
+        "com.google.android.gm",
         "com.instagram.android",
-        "com.whatsapp"
+        "com.whatsapp",
+        "org.telegram.messenger",
+        "com.google.android.youtube"
     };
 
     private static final String[] STYLE_LABELS = new String[] {
-        "Тёмный #1C1C1E",
+        "Сплошной",
         "Тёмное стекло",
         "Чистое стекло",
         "Цветное стекло",
-        "AMOLED #000"
+        "AMOLED"
+    };
+
+    private static final String[] COLOR_MODE_LABELS = new String[] {
+        "Тонировка",
+        "Из обоев",
+        "Цветные"
     };
 
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private final List<Drawable> mSampleIcons = new ArrayList<Drawable>();
     private final List<ImageView> mPreviewViews = new ArrayList<ImageView>();
-    private final List<View> mSwatchViews = new ArrayList<View>();
+    private final List<View> mTintSwatchViews = new ArrayList<View>();
+    private final List<View> mBgSwatchViews = new ArrayList<View>();
     private final TextView[] mStyleChips = new TextView[5];
+    private final TextView[] mColorModeChips = new TextView[3];
 
     private float mDensity;
     private SharedPreferences mPrefs;
     private boolean mWorldReadableOk;
 
-    // Live wallpaper palette extracted via WallpaperManager (zero storage permissions)
     private int[] mWallpaperSwatches = new int[0];
     private int mWallpaperAccent = Config.DEFAULT_TINT;
 
-    // Active state
+    // Glyph tint HSV
     private float mHue = 211f;
     private float mSat = 0.96f;
     private float mVal = 1.0f;
+
+    // Custom Background HSV (default #1C1C1E)
+    private float mBgHue = 240f;
+    private float mBgSat = 0.07f;
+    private float mBgVal = 0.12f;
+
     private int mStyle = Config.STYLE_GLASS_DARK;
-    private int mOpacityPct = 58;
-    private int mRimPct = 85;
-    private boolean mAutoWallpaper = false;
+    private int mColorMode = Config.COLOR_MODE_TINTED;
+    private int mOpacityPct = 54;
+    private int mRimPct = 86;
     private boolean mEnabled = true;
 
-    private boolean mUpdatingHex;
+    private boolean mUpdatingTintHex;
+    private boolean mUpdatingBgHex;
     private boolean mUpdatingSwitches;
     private boolean mPreviewPending;
 
     private LinearLayout mPreviewCard;
     private TextView mHexBadgeView;
+
+    // Glass sliders
+    private LinearLayout mGlassControlsBox;
+    private TextView mOpacityValueView;
+    private TextView mRimValueView;
+    private GradientSliderView mOpacitySlider;
+    private GradientSliderView mRimSlider;
+
+    // Background color picker
+    private LinearLayout mBgColorBox;
+    private TextView mBgHueValueView;
+    private TextView mBgValValueView;
+    private GradientSliderView mBgHueSlider;
+    private GradientSliderView mBgValSlider;
+    private EditText mBgHexInput;
+
+    // Glyph color picker blocks
+    private LinearLayout mTintedControlsBox;
+    private LinearLayout mWallpaperInfoBox;
+    private LinearLayout mOriginalInfoBox;
+    private TextView mWallpaperInfoText;
     private TextView mHueValueView;
     private TextView mSatValueView;
     private TextView mValValueView;
-    private TextView mOpacityValueView;
-    private TextView mRimValueView;
-    private TextView mWallpaperHintView;
     private GradientSliderView mHueSlider;
     private GradientSliderView mSatSlider;
     private GradientSliderView mValSlider;
-    private GradientSliderView mOpacitySlider;
-    private GradientSliderView mRimSlider;
-    private LinearLayout mGlassControlsBox;
-    private LinearLayout mManualColorBox;
     private EditText mHexInput;
+
     private TextView mApplyButton;
     private TextView mStatusNoteView;
     private Switch mEnableSwitch;
-    private Switch mAutoWallpaperSwitch;
 
     private final Runnable mRenderPreviewTask = new Runnable() {
         @Override
@@ -152,7 +196,7 @@ public final class SettingsActivity extends Activity {
         loadWallpaperColors();
         loadSavedState();
         setContentView(buildContentView());
-        syncAllControls(true);
+        syncAllControls(true, true);
         loadInstalledPreviewIconsAsync();
     }
 
@@ -200,42 +244,60 @@ public final class SettingsActivity extends Activity {
                 Config.getSystemProp(Config.PROP_RIM),
                 mPrefs.getInt(Config.KEY_RIM, defRim), 0, 100);
 
-        mAutoWallpaper = mPrefs.getBoolean(Config.KEY_AUTO_WALLPAPER, false);
+        boolean legacyAuto = mPrefs.getBoolean(Config.KEY_AUTO_WALLPAPER, false);
+        mColorMode = Config.parseColorMode(
+                Config.getSystemProp(Config.PROP_MODE),
+                mPrefs.getInt(Config.KEY_COLOR_MODE,
+                        legacyAuto ? Config.COLOR_MODE_WALLPAPER : Config.COLOR_MODE_TINTED));
+
         String propColor = Config.getSystemProp(Config.PROP_COLOR);
-        String propAuto = Config.getSystemProp(Config.PROP_AUTO_WALLPAPER);
-        if ("auto".equalsIgnoreCase(propColor) || "wallpaper".equalsIgnoreCase(propColor)
-                || "1".equals(propAuto) || "true".equalsIgnoreCase(propAuto)) {
-            mAutoWallpaper = true;
-        } else if (Tint.parseHexColor(propColor, -1) >= 0) {
-            mAutoWallpaper = false;
+        if ("auto".equalsIgnoreCase(propColor) || "wallpaper".equalsIgnoreCase(propColor)) {
+            mColorMode = Config.COLOR_MODE_WALLPAPER;
+        } else if ("original".equalsIgnoreCase(propColor) || "colorful".equalsIgnoreCase(propColor)) {
+            mColorMode = Config.COLOR_MODE_ORIGINAL;
+        } else if (Tint.parseHexColor(propColor, -1) >= 0 && Config.getSystemProp(Config.PROP_MODE).isEmpty()) {
+            mColorMode = Config.COLOR_MODE_TINTED;
         }
 
         int savedColor = Tint.parseHexColor(mPrefs.getString(Config.KEY_COLOR, null), Config.DEFAULT_TINT);
-        int activeColor = mAutoWallpaper ? mWallpaperAccent : Tint.parseHexColor(propColor, savedColor);
-        setHsvFromRgb(activeColor);
+        int activeColor = (mColorMode == Config.COLOR_MODE_WALLPAPER)
+                ? mWallpaperAccent
+                : Tint.parseHexColor(propColor, savedColor);
+        setTintHsvFromRgb(activeColor);
+
+        int savedBg = Tint.parseHexColor(mPrefs.getString(Config.KEY_BG, null), Config.DEFAULT_BG);
+        int activeBg = Tint.parseHexColor(Config.getSystemProp(Config.PROP_BG), savedBg);
+        setBgHsvFromRgb(activeBg);
     }
 
-    private void setHsvFromRgb(int rgb) {
+    private void setTintHsvFromRgb(int rgb) {
         float[] hsv = new float[3];
         Color.colorToHSV(0xFF000000 | (rgb & 0xFFFFFF), hsv);
-        if (hsv[1] > 0.01f) {
-            mHue = hsv[0];
-        }
+        if (hsv[1] > 0.01f) mHue = hsv[0];
         mSat = hsv[1];
         mVal = Math.max(0.40f, hsv[2]);
     }
 
+    private void setBgHsvFromRgb(int rgb) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(0xFF000000 | (rgb & 0xFFFFFF), hsv);
+        if (hsv[1] > 0.02f) mBgHue = hsv[0];
+        mBgSat = hsv[1];
+        mBgVal = hsv[2];
+    }
+
     private int currentTintRgb() {
-        if (mAutoWallpaper) return mWallpaperAccent & 0xFFFFFF;
+        if (mColorMode == Config.COLOR_MODE_WALLPAPER) return mWallpaperAccent & 0xFFFFFF;
         return Color.HSVToColor(new float[] { mHue, mSat, mVal }) & 0xFFFFFF;
     }
 
     private int currentBgRgb() {
-        return mStyle == Config.STYLE_AMOLED ? 0x000000 : Config.DEFAULT_BG;
+        if (mStyle == Config.STYLE_AMOLED) return 0x000000;
+        return Color.HSVToColor(new float[] { mBgHue, mBgSat, mBgVal }) & 0xFFFFFF;
     }
 
     private Config.Snapshot currentSnapshot(long rev) {
-        return new Config.Snapshot(mEnabled, mAutoWallpaper, currentTintRgb(),
+        return new Config.Snapshot(mEnabled, mColorMode, currentTintRgb(),
                 currentBgRgb(), mStyle, mOpacityPct, mRimPct, String.valueOf(rev));
     }
 
@@ -263,9 +325,9 @@ public final class SettingsActivity extends Activity {
         root.addView(space(12));
         root.addView(buildPreviewCard());
         root.addView(space(12));
-        root.addView(buildStyleCard());
+        root.addView(buildStyleAndBgCard());
         root.addView(space(12));
-        root.addView(buildColorCard());
+        root.addView(buildGlyphColorCard());
         root.addView(space(16));
         root.addView(buildActionsBlock());
 
@@ -292,13 +354,13 @@ public final class SettingsActivity extends Activity {
 
         TextView badge = new TextView(this);
         if (mWorldReadableOk) {
-            badge.setText("● LSPosed активен · Liquid Glass & Material You");
+            badge.setText("● LSPosed активен · Liquid Glass · Dark · Material You");
             badge.setTextColor(0xFF30D158);
         } else {
             badge.setText("● Включите модуль в LSPosed (scope: One UI Home)");
             badge.setTextColor(0xFFFF9F0A);
         }
-        badge.setTextSize(12f);
+        badge.setTextSize(11.5f);
         badge.setPadding(0, dp(2), 0, 0);
         titles.addView(badge);
 
@@ -327,8 +389,8 @@ public final class SettingsActivity extends Activity {
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView lbl = new TextView(this);
-        lbl.setText("ПРЕДПРОСМОТР НА ОБОЯХ");
-        lbl.setTextColor(0xCCFFFFFF);
+        lbl.setText("ЖИВОЙ ПРЕДПРОСМОТР");
+        lbl.setTextColor(0xDDFFFFFF);
         lbl.setTextSize(10.5f);
         lbl.setLetterSpacing(0.08f);
         lbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -336,10 +398,10 @@ public final class SettingsActivity extends Activity {
 
         mHexBadgeView = new TextView(this);
         mHexBadgeView.setTextColor(Color.WHITE);
-        mHexBadgeView.setTextSize(11.5f);
+        mHexBadgeView.setTextSize(11f);
         mHexBadgeView.setTypeface(Typeface.MONOSPACE);
         mHexBadgeView.setPadding(dp(8), dp(3), dp(8), dp(3));
-        mHexBadgeView.setBackground(pillBg(0x44000000, dp(10)));
+        mHexBadgeView.setBackground(pillBg(0x55000000, dp(10)));
         topRow.addView(mHexBadgeView);
         mPreviewCard.addView(topRow);
 
@@ -364,7 +426,7 @@ public final class SettingsActivity extends Activity {
 
             TextView cap = new TextView(this);
             cap.setText(labels[i]);
-            cap.setTextColor(0xDDFFFFFF);
+            cap.setTextColor(0xEEFFFFFF);
             cap.setTextSize(10.5f);
             cap.setGravity(Gravity.CENTER);
             cap.setSingleLine(true);
@@ -379,24 +441,25 @@ public final class SettingsActivity extends Activity {
 
     private void updatePreviewWallpaperBackdrop() {
         if (mPreviewCard == null) return;
-        int accent = currentTintRgb();
-        int c1 = Tint.mix(0x1C2B4A, accent, 95);
-        int c2 = Tint.mix(0x2B1D42, accent, 55);
-        int c3 = Tint.mix(0x12232E, accent, 120);
+        // Rich colorful wallpaper gradient so Liquid Glass translucency is immediately visible!
+        int accent = mColorMode == Config.COLOR_MODE_ORIGINAL ? mWallpaperAccent : currentTintRgb();
+        int c1 = Tint.mix(0x284B7A, accent, 110);
+        int c2 = Tint.mix(0x5A2E6E, accent, 70);
+        int c3 = Tint.mix(0x1B544E, accent, 125);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[] { 0xFF000000 | c1, 0xFF000000 | c2, 0xFF000000 | c3 });
         bg.setCornerRadius(dp(22));
-        bg.setStroke(dp(1), 0x33FFFFFF);
+        bg.setStroke(dp(1), 0x44FFFFFF);
         mPreviewCard.setBackground(bg);
     }
 
-    private View buildStyleCard() {
+    private View buildStyleAndBgCard() {
         LinearLayout card = makeCard();
-        card.addView(sectionLabel("СТИЛЬ ФОНА И СТЕКЛА (iOS 18 / iOS 26)"));
+        card.addView(sectionLabel("ФОН И СТЕКЛО (iOS 18 / iOS 26)"));
         card.addView(space(10));
 
-        // Row 1: Dark, Dark Glass, Clear Glass
+        // Row 1: Solid, Dark Glass, Clear Glass
         LinearLayout r1 = new LinearLayout(this);
         r1.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < 3; i++) {
@@ -412,7 +475,7 @@ public final class SettingsActivity extends Activity {
         r2.addView(makeStyleChip(4), chipLp(true));
         card.addView(r2);
 
-        // Glass tuning sliders (Opacity + Rim/Refraction)
+        // Glass controls (opacity + rim)
         mGlassControlsBox = new LinearLayout(this);
         mGlassControlsBox.setOrientation(LinearLayout.VERTICAL);
         mGlassControlsBox.setPadding(0, dp(14), 0, 0);
@@ -422,14 +485,14 @@ public final class SettingsActivity extends Activity {
         mOpacitySlider.setOnChangeListener(new GradientSliderView.OnChangeListener() {
             @Override
             public void onChanged(float v, boolean fromUser) {
-                mOpacityPct = Math.round(12f + v * 83f); // 12%..95%
-                syncAllControls(false);
+                mOpacityPct = Math.round(12f + v * 83f);
+                syncAllControls(false, false);
             }
         });
         mGlassControlsBox.addView(mOpacitySlider, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        mGlassControlsBox.addView(space(8));
+        mGlassControlsBox.addView(space(6));
 
         mRimValueView = addSliderHeader(mGlassControlsBox, "Блик и контур стекла", mRimPct + "%");
         mRimSlider = new GradientSliderView(this);
@@ -437,13 +500,104 @@ public final class SettingsActivity extends Activity {
             @Override
             public void onChanged(float v, boolean fromUser) {
                 mRimPct = Math.round(v * 100f);
-                syncAllControls(false);
+                syncAllControls(false, false);
             }
         });
         mGlassControlsBox.addView(mRimSlider, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
         card.addView(mGlassControlsBox);
+
+        // Custom Background Color Picker (for Solid, Dark Glass, Clear Glass, Tinted Glass)
+        mBgColorBox = new LinearLayout(this);
+        mBgColorBox.setOrientation(LinearLayout.VERTICAL);
+        mBgColorBox.setPadding(0, dp(14), 0, 0);
+
+        mBgColorBox.addView(sectionLabel("ЦВЕТ ФОНА (СВОЙ)"));
+        mBgColorBox.addView(space(9));
+
+        LinearLayout bgSwatches = new LinearLayout(this);
+        bgSwatches.setOrientation(LinearLayout.HORIZONTAL);
+        bgSwatches.setGravity(Gravity.CENTER_VERTICAL);
+        mBgSwatchViews.clear();
+        for (int i = 0; i < BG_PRESETS.length; i++) {
+            final int bgPreset = BG_PRESETS[i];
+            LinearLayout slot = new LinearLayout(this);
+            slot.setGravity(Gravity.CENTER);
+            View dot = new View(this);
+            int sz = dp(28);
+            dot.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    setBgHsvFromRgb(bgPreset);
+                    syncAllControls(false, true);
+                }
+            });
+            slot.addView(dot, new LinearLayout.LayoutParams(sz, sz));
+            bgSwatches.addView(slot, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            mBgSwatchViews.add(dot);
+        }
+        mBgColorBox.addView(bgSwatches);
+        mBgColorBox.addView(space(10));
+
+        mBgHueValueView = addSliderHeader(mBgColorBox, "Оттенок фона", "240°");
+        mBgHueSlider = new GradientSliderView(this);
+        mBgHueSlider.setRainbowMode(true);
+        mBgHueSlider.setOnChangeListener(new GradientSliderView.OnChangeListener() {
+            @Override
+            public void onChanged(float v, boolean fromUser) {
+                mBgHue = v * 360f;
+                if (mBgSat < 0.25f) mBgSat = 0.55f;
+                if (mBgVal < 0.14f) mBgVal = 0.22f;
+                syncAllControls(false, true);
+            }
+        });
+        mBgColorBox.addView(mBgHueSlider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        mBgColorBox.addView(space(6));
+
+        mBgValValueView = addSliderHeader(mBgColorBox, "Светлота фона", "12%");
+        mBgValSlider = new GradientSliderView(this);
+        mBgValSlider.setOnChangeListener(new GradientSliderView.OnChangeListener() {
+            @Override
+            public void onChanged(float v, boolean fromUser) {
+                mBgVal = v;
+                syncAllControls(false, true);
+            }
+        });
+        mBgColorBox.addView(mBgValSlider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        mBgColorBox.addView(space(10));
+
+        LinearLayout bgHexRow = new LinearLayout(this);
+        bgHexRow.setOrientation(LinearLayout.HORIZONTAL);
+        bgHexRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView bgHexLbl = new TextView(this);
+        bgHexLbl.setText("HEX фона (debug.icontint.bg)");
+        bgHexLbl.setTextColor(0xBBFFFFFF);
+        bgHexLbl.setTextSize(12.5f);
+        bgHexRow.addView(bgHexLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        mBgHexInput = makeHexEditText("1C1C1E");
+        mBgHexInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (mUpdatingBgHex) return;
+                int parsed = Tint.parseHexColor(s.toString(), -1);
+                if (parsed >= 0) {
+                    setBgHsvFromRgb(parsed);
+                    syncAllControls(false, false);
+                }
+            }
+        });
+        bgHexRow.addView(mBgHexInput, new LinearLayout.LayoutParams(dp(104), ViewGroup.LayoutParams.WRAP_CONTENT));
+        mBgColorBox.addView(bgHexRow);
+
+        card.addView(mBgColorBox);
         return card;
     }
 
@@ -461,81 +615,92 @@ public final class SettingsActivity extends Activity {
                 mStyle = styleId;
                 mOpacityPct = Config.defaultOpacityForStyle(styleId);
                 mRimPct = Config.defaultRimForStyle(styleId);
-                // Choosing Clear Glass while tint was dark automatically suggests crisp white if desired?
-                // Keep user's chosen tint so they have full control!
-                syncAllControls(false);
+                syncAllControls(false, true);
             }
         });
         mStyleChips[styleId] = chip;
         return chip;
     }
 
-    private LinearLayout.LayoutParams chipLp(boolean withMargin) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        if (withMargin) lp.leftMargin = dp(8);
-        return lp;
-    }
-
-    private View buildColorCard() {
+    private View buildGlyphColorCard() {
         LinearLayout card = makeCard();
+        card.addView(sectionLabel("ЦВЕТ ЗНАЧКОВ"));
+        card.addView(space(10));
 
-        // Material You / Auto from wallpaper row
-        LinearLayout wpRow = new LinearLayout(this);
-        wpRow.setOrientation(LinearLayout.HORIZONTAL);
-        wpRow.setGravity(Gravity.CENTER_VERTICAL);
-        wpRow.setPadding(dp(12), dp(10), dp(10), dp(10));
-        GradientDrawable wpBg = new GradientDrawable();
-        wpBg.setColor(0xFF25262B);
-        wpBg.setCornerRadius(dp(14));
-        wpRow.setBackground(wpBg);
-
-        LinearLayout wpTexts = new LinearLayout(this);
-        wpTexts.setOrientation(LinearLayout.VERTICAL);
-        TextView wpTitle = new TextView(this);
-        wpTitle.setText("Цвет из обоев (Material You)");
-        wpTitle.setTextColor(Color.WHITE);
-        wpTitle.setTextSize(14f);
-        wpTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        wpTexts.addView(wpTitle);
-
-        mWallpaperHintView = new TextView(this);
-        mWallpaperHintView.setText("Сам подстраивается при смене обоев · #" + Tint.formatHex(mWallpaperAccent));
-        mWallpaperHintView.setTextColor(0x99FFFFFF);
-        mWallpaperHintView.setTextSize(11.5f);
-        mWallpaperHintView.setPadding(0, dp(2), 0, 0);
-        wpTexts.addView(mWallpaperHintView);
-
-        wpRow.addView(wpTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        mAutoWallpaperSwitch = new Switch(this);
-        mAutoWallpaperSwitch.setChecked(mAutoWallpaper);
-        mAutoWallpaperSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                if (mUpdatingSwitches) return;
-                mAutoWallpaper = isChecked;
-                if (isChecked) {
-                    loadWallpaperColors();
-                    setHsvFromRgb(mWallpaperAccent);
+        // 3 segmented tabs: Tinted | Material You (Wallpaper) | Original Brand Colors
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 3; i++) {
+            final int modeId = i;
+            TextView chip = new TextView(this);
+            chip.setText(COLOR_MODE_LABELS[i]);
+            chip.setTextSize(12.5f);
+            chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);
+            chip.setPadding(dp(6), dp(10), dp(6), dp(10));
+            chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    mColorMode = modeId;
+                    if (modeId == Config.COLOR_MODE_WALLPAPER) {
+                        loadWallpaperColors();
+                        setTintHsvFromRgb(mWallpaperAccent);
+                    }
+                    syncAllControls(true, false);
                 }
-                syncAllControls(true);
-            }
-        });
-        wpRow.addView(mAutoWallpaperSwitch);
-        card.addView(wpRow);
+            });
+            mColorModeChips[i] = chip;
+            modeRow.addView(chip, chipLp(i > 0));
+        }
+        card.addView(modeRow);
 
-        // Extracted wallpaper palette pills (tap to pick any tone from current wallpaper!)
+        // Mode 1 Info: Auto Material You from wallpaper
+        mWallpaperInfoBox = new LinearLayout(this);
+        mWallpaperInfoBox.setOrientation(LinearLayout.VERTICAL);
+        mWallpaperInfoBox.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        infoLp.topMargin = dp(12);
+        mWallpaperInfoBox.setBackground(pillBg(0xFF25262C, dp(14)));
+
+        mWallpaperInfoText = new TextView(this);
+        mWallpaperInfoText.setTextColor(0xDDFFFFFF);
+        mWallpaperInfoText.setTextSize(13f);
+        mWallpaperInfoBox.addView(mWallpaperInfoText);
+        card.addView(mWallpaperInfoBox, infoLp);
+
+        // Mode 2 Info: Original native brand colors (iOS Dark / Theme Park style)
+        mOriginalInfoBox = new LinearLayout(this);
+        mOriginalInfoBox.setOrientation(LinearLayout.VERTICAL);
+        mOriginalInfoBox.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout.LayoutParams origLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        origLp.topMargin = dp(12);
+        mOriginalInfoBox.setBackground(pillBg(0xFF25262C, dp(14)));
+
+        TextView origTxt = new TextView(this);
+        origTxt.setText("Каждая иконка сохраняет родные цвета (зелёный Телефон, радужный Instagram, цветные Google/Gmail/YouTube) поверх выбранного вами цвета фона или прозрачного стекла.");
+        origTxt.setTextColor(0xCCFFFFFF);
+        origTxt.setTextSize(12.5f);
+        mOriginalInfoBox.addView(origTxt);
+        card.addView(mOriginalInfoBox, origLp);
+
+        // Mode 0 Controls: Full custom tint picker
+        mTintedControlsBox = new LinearLayout(this);
+        mTintedControlsBox.setOrientation(LinearLayout.VERTICAL);
+        mTintedControlsBox.setPadding(0, dp(14), 0, 0);
+
         if (mWallpaperSwatches.length > 0) {
-            card.addView(space(10));
-            LinearLayout wpPaletteRow = new LinearLayout(this);
-            wpPaletteRow.setOrientation(LinearLayout.HORIZONTAL);
-            wpPaletteRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout wpRow = new LinearLayout(this);
+            wpRow.setOrientation(LinearLayout.HORIZONTAL);
+            wpRow.setGravity(Gravity.CENTER_VERTICAL);
 
             TextView wpLbl = new TextView(this);
             wpLbl.setText("Из ваших обоев:");
             wpLbl.setTextColor(0x88FFFFFF);
             wpLbl.setTextSize(12f);
-            wpPaletteRow.addView(wpLbl);
+            wpRow.addView(wpLbl);
 
             for (int i = 0; i < mWallpaperSwatches.length; i++) {
                 final int wpCol = mWallpaperSwatches[i];
@@ -549,78 +714,68 @@ public final class SettingsActivity extends Activity {
                 pill.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        disableAutoWallpaperSilently();
-                        setHsvFromRgb(wpCol);
-                        syncAllControls(true);
+                        setTintHsvFromRgb(wpCol);
+                        syncAllControls(true, false);
                     }
                 });
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
                 lp.leftMargin = dp(10);
-                wpPaletteRow.addView(pill, lp);
+                wpRow.addView(pill, lp);
             }
-            card.addView(wpPaletteRow);
+            mTintedControlsBox.addView(wpRow);
+            mTintedControlsBox.addView(space(10));
         }
 
-        card.addView(space(14));
-
-        // Manual color sliders block (dimmed slightly when Auto-Wallpaper is ON, touching switches to manual)
-        mManualColorBox = new LinearLayout(this);
-        mManualColorBox.setOrientation(LinearLayout.VERTICAL);
-
-        mHueValueView = addSliderHeader(mManualColorBox, "Оттенок", "211°");
+        mHueValueView = addSliderHeader(mTintedControlsBox, "Оттенок значка", "211°");
         mHueSlider = new GradientSliderView(this);
         mHueSlider.setRainbowMode(true);
         mHueSlider.setOnChangeListener(new GradientSliderView.OnChangeListener() {
             @Override
             public void onChanged(float v, boolean fromUser) {
-                disableAutoWallpaperSilently();
                 mHue = v * 360f;
                 if (mSat < 0.05f) mSat = 0.75f;
-                syncAllControls(true);
+                syncAllControls(true, false);
             }
         });
-        mManualColorBox.addView(mHueSlider, new LinearLayout.LayoutParams(
+        mTintedControlsBox.addView(mHueSlider, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        mManualColorBox.addView(space(8));
+        mTintedControlsBox.addView(space(6));
 
-        mSatValueView = addSliderHeader(mManualColorBox, "Насыщенность", "96%");
+        mSatValueView = addSliderHeader(mTintedControlsBox, "Насыщенность", "96%");
         mSatSlider = new GradientSliderView(this);
         mSatSlider.setOnChangeListener(new GradientSliderView.OnChangeListener() {
             @Override
             public void onChanged(float v, boolean fromUser) {
-                disableAutoWallpaperSilently();
                 mSat = v;
-                syncAllControls(true);
+                syncAllControls(true, false);
             }
         });
-        mManualColorBox.addView(mSatSlider, new LinearLayout.LayoutParams(
+        mTintedControlsBox.addView(mSatSlider, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        mManualColorBox.addView(space(8));
+        mTintedControlsBox.addView(space(6));
 
-        mValValueView = addSliderHeader(mManualColorBox, "Яркость значка", "100%");
+        mValValueView = addSliderHeader(mTintedControlsBox, "Яркость значка", "100%");
         mValSlider = new GradientSliderView(this);
         mValSlider.setOnChangeListener(new GradientSliderView.OnChangeListener() {
             @Override
             public void onChanged(float v, boolean fromUser) {
-                disableAutoWallpaperSilently();
                 mVal = 0.40f + v * 0.60f;
-                syncAllControls(true);
+                syncAllControls(true, false);
             }
         });
-        mManualColorBox.addView(mValSlider, new LinearLayout.LayoutParams(
+        mTintedControlsBox.addView(mValSlider, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        mManualColorBox.addView(space(14));
+        mTintedControlsBox.addView(space(12));
 
-        // Quick iOS swatches (including Clear Glass pure white!)
         LinearLayout swatches = new LinearLayout(this);
         swatches.setOrientation(LinearLayout.HORIZONTAL);
         swatches.setGravity(Gravity.CENTER_VERTICAL);
-        mSwatchViews.clear();
-        for (int i = 0; i < PRESETS.length; i++) {
-            final int presetRgb = PRESETS[i];
+        mTintSwatchViews.clear();
+        for (int i = 0; i < TINT_PRESETS.length; i++) {
+            final int presetRgb = TINT_PRESETS[i];
             LinearLayout slot = new LinearLayout(this);
             slot.setGravity(Gravity.CENTER);
             View dot = new View(this);
@@ -628,68 +783,46 @@ public final class SettingsActivity extends Activity {
             dot.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    disableAutoWallpaperSilently();
-                    setHsvFromRgb(presetRgb);
-                    syncAllControls(true);
+                    setTintHsvFromRgb(presetRgb);
+                    syncAllControls(true, false);
                 }
             });
             slot.addView(dot, new LinearLayout.LayoutParams(sz, sz));
             swatches.addView(slot, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            mSwatchViews.add(dot);
+            mTintSwatchViews.add(dot);
         }
-        mManualColorBox.addView(swatches);
+        mTintedControlsBox.addView(swatches);
+        mTintedControlsBox.addView(space(12));
 
-        mManualColorBox.addView(space(14));
-
-        // HEX manual input row
         LinearLayout hexRow = new LinearLayout(this);
         hexRow.setOrientation(LinearLayout.HORIZONTAL);
         hexRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView hexLbl = new TextView(this);
-        hexLbl.setText("HEX (debug.icontint.color)");
+        hexLbl.setText("HEX значка (debug.icontint.color)");
         hexLbl.setTextColor(0xBBFFFFFF);
-        hexLbl.setTextSize(13f);
+        hexLbl.setTextSize(12.5f);
         hexRow.addView(hexLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        mHexInput = new EditText(this);
-        mHexInput.setSingleLine(true);
-        mHexInput.setTextColor(Color.WHITE);
-        mHexInput.setHintTextColor(0x66FFFFFF);
-        mHexInput.setHint("0A84FF");
-        mHexInput.setTextSize(14f);
-        mHexInput.setTypeface(Typeface.MONOSPACE);
-        mHexInput.setGravity(Gravity.CENTER);
-        mHexInput.setFilters(new InputFilter[] { new InputFilter.LengthFilter(7) });
-        mHexInput.setPadding(dp(12), dp(8), dp(12), dp(8));
-        mHexInput.setBackground(pillBg(0xFF2C2C2E, dp(10)));
+        mHexInput = makeHexEditText("0A84FF");
         mHexInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override
             public void afterTextChanged(Editable s) {
-                if (mUpdatingHex) return;
+                if (mUpdatingTintHex) return;
                 int parsed = Tint.parseHexColor(s.toString(), -1);
                 if (parsed >= 0) {
-                    disableAutoWallpaperSilently();
-                    setHsvFromRgb(parsed);
-                    syncAllControls(false);
+                    setTintHsvFromRgb(parsed);
+                    syncAllControls(false, false);
                 }
             }
         });
-        hexRow.addView(mHexInput, new LinearLayout.LayoutParams(dp(106), ViewGroup.LayoutParams.WRAP_CONTENT));
-        mManualColorBox.addView(hexRow);
+        hexRow.addView(mHexInput, new LinearLayout.LayoutParams(dp(104), ViewGroup.LayoutParams.WRAP_CONTENT));
+        mTintedControlsBox.addView(hexRow);
 
-        card.addView(mManualColorBox);
+        card.addView(mTintedControlsBox);
         return card;
-    }
-
-    private void disableAutoWallpaperSilently() {
-        if (!mAutoWallpaper) return;
-        mAutoWallpaper = false;
-        mUpdatingSwitches = true;
-        mAutoWallpaperSwitch.setChecked(false);
-        mUpdatingSwitches = false;
     }
 
     private View buildActionsBlock() {
@@ -722,15 +855,15 @@ public final class SettingsActivity extends Activity {
             public void onClick(View v) {
                 mUpdatingSwitches = true;
                 mEnabled = true;
-                mAutoWallpaper = false;
                 mEnableSwitch.setChecked(true);
-                mAutoWallpaperSwitch.setChecked(false);
                 mUpdatingSwitches = false;
                 mStyle = Config.STYLE_DARK;
+                mColorMode = Config.COLOR_MODE_TINTED;
                 mOpacityPct = Config.defaultOpacityForStyle(mStyle);
                 mRimPct = Config.defaultRimForStyle(mStyle);
-                setHsvFromRgb(Config.DEFAULT_TINT);
-                syncAllControls(true);
+                setTintHsvFromRgb(Config.DEFAULT_TINT);
+                setBgHsvFromRgb(Config.DEFAULT_BG);
+                syncAllControls(true, true);
             }
         });
         subRow.addView(resetBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -758,39 +891,18 @@ public final class SettingsActivity extends Activity {
         return box;
     }
 
-    private void syncAllControls(boolean updateHexField) {
+    private void syncAllControls(boolean updateTintHex, boolean updateBgHex) {
         int tint = currentTintRgb();
-        if (mAutoWallpaper) {
-            setHsvFromRgb(mWallpaperAccent);
-        }
+        int bg = currentBgRgb();
+        int uiAccent = (mColorMode == Config.COLOR_MODE_ORIGINAL) ? 0x0A84FF : tint;
 
-        int pureHue = Color.HSVToColor(new float[] { mHue, 1f, 1f });
-        int desatAtVal = Color.HSVToColor(new float[] { mHue, 0f, mVal });
-        int fullSatAtVal = Color.HSVToColor(new float[] { mHue, 1f, mVal });
-        int darkAtSat = Color.HSVToColor(new float[] { mHue, mSat, 0.40f });
-        int brightAtSat = Color.HSVToColor(new float[] { mHue, mSat, 1.0f });
-
-        mHueSlider.setValue(mHue / 360f);
-        mHueSlider.setThumbColor(pureHue);
-        mHueValueView.setText(Math.round(mHue) + "°");
-
-        mSatSlider.setGradientColors(desatAtVal, fullSatAtVal);
-        mSatSlider.setValue(mSat);
-        mSatSlider.setThumbColor(0xFF000000 | tint);
-        mSatValueView.setText(Math.round(mSat * 100f) + "%");
-
-        mValSlider.setGradientColors(darkAtSat, brightAtSat);
-        mValSlider.setValue((mVal - 0.40f) / 0.60f);
-        mValSlider.setThumbColor(0xFF000000 | tint);
-        mValValueView.setText(Math.round(mVal * 100f) + "%");
-
-        // Glass controls visibility & colors
-        boolean showGlassSliders = Config.isGlassStyle(mStyle);
-        mGlassControlsBox.setVisibility(showGlassSliders ? View.VISIBLE : View.GONE);
-        if (showGlassSliders) {
-            mOpacitySlider.setGradientColors(0x33FFFFFF, 0xFF000000 | Tint.mix(0x1C1C1E, tint, 90));
+        // Style & Glass sliders
+        boolean showGlass = Config.isGlassStyle(mStyle);
+        mGlassControlsBox.setVisibility(showGlass ? View.VISIBLE : View.GONE);
+        if (showGlass) {
+            mOpacitySlider.setGradientColors(0x33FFFFFF, 0xFF000000 | Tint.mix(bg, uiAccent, 70));
             mOpacitySlider.setValue((mOpacityPct - 12f) / 83f);
-            mOpacitySlider.setThumbColor(0xFF000000 | tint);
+            mOpacitySlider.setThumbColor(0xFF000000 | uiAccent);
             mOpacityValueView.setText(mOpacityPct + "%");
 
             mRimSlider.setGradientColors(0xFF222226, 0xFFFFFFFF);
@@ -799,61 +911,116 @@ public final class SettingsActivity extends Activity {
             mRimValueView.setText(mRimPct + "%");
         }
 
-        mManualColorBox.setAlpha(mAutoWallpaper ? 0.55f : 1.0f);
-        mWallpaperHintView.setText(mAutoWallpaper
-                ? "Активно · автоподбор из обоев (#" + Tint.formatHex(mWallpaperAccent) + ")"
-                : "Сам подстраивается при смене обоев · сейчас #" + Tint.formatHex(mWallpaperAccent));
+        // Background color picker (hidden only for pure AMOLED #000000)
+        boolean showBgPicker = (mStyle != Config.STYLE_AMOLED);
+        mBgColorBox.setVisibility(showBgPicker ? View.VISIBLE : View.GONE);
+        if (showBgPicker) {
+            int pureBgHue = Color.HSVToColor(new float[] { mBgHue, 0.85f, 0.9f });
+            int brightBg = Color.HSVToColor(new float[] { mBgHue, mBgSat, 1f });
+            mBgHueSlider.setValue(mBgHue / 360f);
+            mBgHueSlider.setThumbColor(pureBgHue);
+            mBgHueValueView.setText(Math.round(mBgHue) + "°");
 
-        if (updateHexField) {
-            mUpdatingHex = true;
-            String hex = Tint.formatHex(tint);
-            mHexInput.setText(hex);
-            mHexInput.setSelection(hex.length());
-            mUpdatingHex = false;
+            mBgValSlider.setGradientColors(0xFF000000, brightBg);
+            mBgValSlider.setValue(mBgVal);
+            mBgValSlider.setThumbColor(0xFF000000 | bg);
+            mBgValValueView.setText(Math.round(mBgVal * 100f) + "%");
+
+            if (updateBgHex) {
+                mUpdatingBgHex = true;
+                String bHex = Tint.formatHex(bg);
+                mBgHexInput.setText(bHex);
+                mBgHexInput.setSelection(bHex.length());
+                mUpdatingBgHex = false;
+            }
+            updateSwatches(mBgSwatchViews, BG_PRESETS, bg, true);
         }
 
-        String tag = (mAutoWallpaper ? "AUTO · " : "") + "#" + Tint.formatHex(tint)
-                + " · " + STYLE_LABELS[mStyle];
-        mHexBadgeView.setText(tag);
+        // Glyph color mode panels
+        mTintedControlsBox.setVisibility(mColorMode == Config.COLOR_MODE_TINTED ? View.VISIBLE : View.GONE);
+        mWallpaperInfoBox.setVisibility(mColorMode == Config.COLOR_MODE_WALLPAPER ? View.VISIBLE : View.GONE);
+        mOriginalInfoBox.setVisibility(mColorMode == Config.COLOR_MODE_ORIGINAL ? View.VISIBLE : View.GONE);
+
+        if (mColorMode == Config.COLOR_MODE_WALLPAPER) {
+            mWallpaperInfoText.setText("Material You активен · цвет из текущих обоев: #"
+                    + Tint.formatHex(mWallpaperAccent)
+                    + "\nПри смене обоев One UI Home автоматически обновит цвет иконок.");
+        }
+
+        if (mColorMode == Config.COLOR_MODE_TINTED) {
+            int pureHue = Color.HSVToColor(new float[] { mHue, 1f, 1f });
+            int desatAtVal = Color.HSVToColor(new float[] { mHue, 0f, mVal });
+            int fullSatAtVal = Color.HSVToColor(new float[] { mHue, 1f, mVal });
+            int darkAtSat = Color.HSVToColor(new float[] { mHue, mSat, 0.40f });
+            int brightAtSat = Color.HSVToColor(new float[] { mHue, mSat, 1.0f });
+
+            mHueSlider.setValue(mHue / 360f);
+            mHueSlider.setThumbColor(pureHue);
+            mHueValueView.setText(Math.round(mHue) + "°");
+
+            mSatSlider.setGradientColors(desatAtVal, fullSatAtVal);
+            mSatSlider.setValue(mSat);
+            mSatSlider.setThumbColor(0xFF000000 | tint);
+            mSatValueView.setText(Math.round(mSat * 100f) + "%");
+
+            mValSlider.setGradientColors(darkAtSat, brightAtSat);
+            mValSlider.setValue((mVal - 0.40f) / 0.60f);
+            mValSlider.setThumbColor(0xFF000000 | tint);
+            mValValueView.setText(Math.round(mVal * 100f) + "%");
+
+            if (updateTintHex) {
+                mUpdatingTintHex = true;
+                String hex = Tint.formatHex(tint);
+                mHexInput.setText(hex);
+                mHexInput.setSelection(hex.length());
+                mUpdatingTintHex = false;
+            }
+            updateSwatches(mTintSwatchViews, TINT_PRESETS, tint, true);
+        }
+
+        String glyphTag = mColorMode == Config.COLOR_MODE_ORIGINAL ? "ЦВЕТНЫЕ"
+                : (mColorMode == Config.COLOR_MODE_WALLPAPER ? "AUTO #" + Tint.formatHex(tint)
+                : "#" + Tint.formatHex(tint));
+        mHexBadgeView.setText(STYLE_LABELS[mStyle] + " · " + glyphTag);
 
         updatePreviewWallpaperBackdrop();
-        updateStyleChips(tint);
-        updateSwatchHighlights(tint);
-        updateApplyButtonStyle(tint);
+        updateChips(mStyleChips, mStyle, uiAccent);
+        updateChips(mColorModeChips, mColorMode, uiAccent);
+        updateApplyButtonStyle(uiAccent);
         schedulePreviewRender();
     }
 
-    private void updateStyleChips(int tintRgb) {
-        int accent = 0xFF000000 | tintRgb;
-        for (int i = 0; i < mStyleChips.length; i++) {
-            boolean selected = (i == mStyle);
+    private void updateChips(TextView[] chips, int selectedIndex, int accentRgb) {
+        int accent = 0xFF000000 | accentRgb;
+        for (int i = 0; i < chips.length; i++) {
+            boolean selected = (i == selectedIndex);
             GradientDrawable gd = new GradientDrawable();
             gd.setCornerRadius(dp(12));
             gd.setColor(selected ? 0xFF2C2D33 : 0xFF141519);
             gd.setStroke(dp(selected ? 1.5f : 1f), selected ? accent : 0x22FFFFFF);
-            mStyleChips[i].setBackground(gd);
-            mStyleChips[i].setTextColor(selected ? Color.WHITE : 0x99FFFFFF);
+            chips[i].setBackground(gd);
+            chips[i].setTextColor(selected ? Color.WHITE : 0x99FFFFFF);
         }
     }
 
-    private void updateSwatchHighlights(int activeRgb) {
-        for (int i = 0; i < mSwatchViews.size(); i++) {
-            int c = PRESETS[i];
+    private void updateSwatches(List<View> views, int[] presets, int activeRgb, boolean highlight) {
+        for (int i = 0; i < views.size(); i++) {
+            int c = presets[i];
             GradientDrawable gd = new GradientDrawable();
             gd.setShape(GradientDrawable.OVAL);
             gd.setColor(0xFF000000 | c);
-            if (!mAutoWallpaper && c == activeRgb) {
-                gd.setStroke(dp(2.5f), c == 0xFFFFFF ? 0xFF0A84FF : Color.WHITE);
+            if (highlight && c == activeRgb) {
+                gd.setStroke(dp(2.5f), Tint.lum(0xFF000000 | c) > 190 ? 0xFF0A84FF : Color.WHITE);
             } else {
                 gd.setStroke(dp(1), 0x44FFFFFF);
             }
-            mSwatchViews.get(i).setBackground(gd);
+            views.get(i).setBackground(gd);
         }
     }
 
-    private void updateApplyButtonStyle(int tintRgb) {
-        mApplyButton.setBackground(pillBg(0xFF000000 | tintRgb, dp(16)));
-        int textColor = Tint.lum(0xFF000000 | tintRgb) > 155 ? 0xFF0B0C0F : Color.WHITE;
+    private void updateApplyButtonStyle(int accentRgb) {
+        mApplyButton.setBackground(pillBg(0xFF000000 | accentRgb, dp(16)));
+        int textColor = Tint.lum(0xFF000000 | accentRgb) > 155 ? 0xFF0B0C0F : Color.WHITE;
         mApplyButton.setTextColor(textColor);
     }
 
@@ -935,15 +1102,21 @@ public final class SettingsActivity extends Activity {
     private Bitmap renderSquircleTile(Drawable d, int size) {
         Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(out);
-        Path clip = new Path();
-        GlassBackgroundDrawable.buildSquirclePath(clip, 0f, 0f, size, size);
-        c.save();
-        c.clipPath(clip);
         if (d != null) {
-            d.setBounds(0, 0, size, size);
-            d.draw(c);
+            // Note: TintedAdaptiveIconDrawable in glass mode ALREADY applies smooth DST_IN squircle masking!
+            if (d instanceof IconTinter.TintedAdaptiveIconDrawable) {
+                d.setBounds(0, 0, size, size);
+                d.draw(c);
+            } else {
+                Path clip = new Path();
+                GlassBackgroundDrawable.buildSquirclePath(clip, 0f, 0f, size, size);
+                c.save();
+                c.clipPath(clip);
+                d.setBounds(0, 0, size, size);
+                d.draw(c);
+                c.restore();
+            }
         }
-        c.restore();
         return out;
     }
 
@@ -957,7 +1130,7 @@ public final class SettingsActivity extends Activity {
 
         if (mEnabled && snap.isGlass()) {
             GlassBackgroundDrawable g = new GlassBackgroundDrawable(
-                    snap.style, snap.bg, snap.tint, Math.max(22, snap.opacityPct - 6), snap.rimPct, false);
+                    snap.style, snap.bg, snap.tint, Math.max(20, snap.opacityPct - 6), snap.rimPct, false);
             g.setBounds(0, 0, size, size);
             g.draw(c);
         } else {
@@ -996,9 +1169,14 @@ public final class SettingsActivity extends Activity {
             c.drawColor(0xFFF4F4F6);
         }
 
-        int glyphColor = (snap.style == Config.STYLE_GLASS_TINTED)
-                ? Tint.luminousGlyphForGlass(snap.tint)
-                : snap.tint;
+        int glyphColor;
+        if (snap.isOriginalColors()) {
+            glyphColor = Tint.lum(0xFF000000 | snap.bg) > 155 ? 0x1C1C1E : 0xF2F2F7;
+        } else if (snap.style == Config.STYLE_GLASS_TINTED) {
+            glyphColor = Tint.luminousGlyphForGlass(snap.tint);
+        } else {
+            glyphColor = snap.tint;
+        }
 
         float cx = size * 0.5f;
         float cy = size * 0.5f;
@@ -1029,14 +1207,14 @@ public final class SettingsActivity extends Activity {
                 cy + (float) Math.sin(mr) * dialR * 0.80f, hand);
 
         Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
-        dot.setColor(mEnabled ? (0xFF000000 | glyphColor) : 0xFFFF9F0A);
+        dot.setColor(snap.isOriginalColors() ? 0xFFFF9F0A : (mEnabled ? (0xFF000000 | glyphColor) : 0xFFFF9F0A));
         c.drawCircle(cx, cy, size * 0.045f, dot);
         c.restore();
         return out;
     }
 
     private Drawable createFallbackSampleIcon(final int index) {
-        final int[] bgPalette = new int[] { 0xFF34C759, 0xFF007AFF, 0xFFFF9500, 0xFFAF52DE };
+        final int[] bgPalette = new int[] { 0xFF34C759, 0xFF007AFF, 0xFFFF3B30, 0xFFAF52DE };
         Drawable fg = new Drawable() {
             private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override
@@ -1075,10 +1253,12 @@ public final class SettingsActivity extends Activity {
     }
 
     private String buildRootShellCommand(long rev) {
-        String colorVal = mAutoWallpaper ? "auto" : Tint.formatHex(currentTintRgb());
+        String colorVal = (mColorMode == Config.COLOR_MODE_WALLPAPER) ? "auto"
+                : (mColorMode == Config.COLOR_MODE_ORIGINAL ? "original" : Tint.formatHex(currentTintRgb()));
         String bgHex = Tint.formatHex(currentBgRgb());
-        return "setprop " + Config.PROP_COLOR + " " + colorVal
-                + " && setprop " + Config.PROP_AUTO_WALLPAPER + " " + (mAutoWallpaper ? "1" : "0")
+        return "setprop " + Config.PROP_MODE + " " + Config.colorModeToName(mColorMode)
+                + " && setprop " + Config.PROP_COLOR + " " + colorVal
+                + " && setprop " + Config.PROP_AUTO_WALLPAPER + " " + (mColorMode == Config.COLOR_MODE_WALLPAPER ? "1" : "0")
                 + " && setprop " + Config.PROP_BG + " " + bgHex
                 + " && setprop " + Config.PROP_STYLE + " " + Config.styleToName(mStyle)
                 + " && setprop " + Config.PROP_ALPHA + " " + mOpacityPct
@@ -1096,7 +1276,8 @@ public final class SettingsActivity extends Activity {
         mPrefs.edit()
                 .putString(Config.KEY_COLOR, tintHex)
                 .putString(Config.KEY_BG, bgHex)
-                .putBoolean(Config.KEY_AUTO_WALLPAPER, mAutoWallpaper)
+                .putInt(Config.KEY_COLOR_MODE, mColorMode)
+                .putBoolean(Config.KEY_AUTO_WALLPAPER, mColorMode == Config.COLOR_MODE_WALLPAPER)
                 .putInt(Config.KEY_STYLE, mStyle)
                 .putInt(Config.KEY_ALPHA, mOpacityPct)
                 .putInt(Config.KEY_RIM, mRimPct)
@@ -1118,18 +1299,18 @@ public final class SettingsActivity extends Activity {
                         mApplyButton.setEnabled(true);
                         mApplyButton.setAlpha(1f);
                         if (rootOk) {
-                            String modeStr = STYLE_LABELS[mStyle] + " · "
-                                    + (mAutoWallpaper ? "Авто из обоев (#" + tintHex + ")" : "#" + tintHex);
+                            String modeStr = STYLE_LABELS[mStyle] + " (#" + bgHex + ") · "
+                                    + COLOR_MODE_LABELS[mColorMode];
                             mStatusNoteView.setText("Применено (" + modeStr + ") — One UI Home перезапущен.");
                             mStatusNoteView.setTextColor(0xFF30D158);
                             Toast.makeText(SettingsActivity.this,
                                     "Готово! " + modeStr, Toast.LENGTH_SHORT).show();
                         } else {
-                            mStatusNoteView.setText("Настройки сохранены в LSPosed, но нет root (su). "
+                            mStatusNoteView.setText("Сохранено в LSPosed, но нет root (su). "
                                     + "Выдайте root для IconTint в KernelSU или выполните su-команду.");
                             mStatusNoteView.setTextColor(0xFFFF9F0A);
                             Toast.makeText(SettingsActivity.this,
-                                    "Нет root для автоперезапуска лаунчера — проверьте KernelSU",
+                                    "Нет root для автоперезапуска — проверьте KernelSU",
                                     Toast.LENGTH_LONG).show();
                         }
                     }
@@ -1165,6 +1346,27 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    private EditText makeHexEditText(String hint) {
+        EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setTextColor(Color.WHITE);
+        et.setHintTextColor(0x66FFFFFF);
+        et.setHint(hint);
+        et.setTextSize(13.5f);
+        et.setTypeface(Typeface.MONOSPACE);
+        et.setGravity(Gravity.CENTER);
+        et.setFilters(new InputFilter[] { new InputFilter.LengthFilter(7) });
+        et.setPadding(dp(10), dp(8), dp(10), dp(8));
+        et.setBackground(pillBg(0xFF2C2C2E, dp(10)));
+        return et;
+    }
+
+    private LinearLayout.LayoutParams chipLp(boolean withMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (withMargin) lp.leftMargin = dp(8);
+        return lp;
+    }
+
     private LinearLayout makeCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -1181,19 +1383,19 @@ public final class SettingsActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(2), 0, dp(2), dp(3));
+        row.setPadding(dp(2), 0, dp(2), dp(2));
 
         TextView left = new TextView(this);
         left.setText(title);
         left.setTextColor(0xE6FFFFFF);
-        left.setTextSize(13.5f);
+        left.setTextSize(13f);
         left.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView right = new TextView(this);
         right.setText(initial);
         right.setTextColor(0x88FFFFFF);
-        right.setTextSize(12.5f);
+        right.setTextSize(12f);
         right.setTypeface(Typeface.MONOSPACE);
         row.addView(right);
 
