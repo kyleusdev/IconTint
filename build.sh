@@ -33,7 +33,7 @@ rm -rf build
 mkdir -p build/stubs build/classes build/gen build/res_flat
 
 # Inject package/version attributes for standalone aapt/aapt2 packaging
-sed 's/<manifest /<manifest package="io.icontint" android:versionCode="11" android:versionName="3.6" /' \
+sed 's/<manifest /<manifest package="io.icontint" android:versionCode="12" android:versionName="3.7" /' \
     app/src/main/AndroidManifest.xml > build/AndroidManifest.xml
 
 # Compile Xposed stubs; only include AdaptiveIconDrawable stub when android.jar lacks getMonochrome() (API < 33)

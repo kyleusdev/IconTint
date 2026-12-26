@@ -19,6 +19,7 @@ import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -177,6 +178,7 @@ public final class SettingsActivity extends Activity {
 
     private TextView mApplyButton;
     private TextView mStatusNoteView;
+    private TextView mWatermarkLinkView;
     private Switch mEnableSwitch;
 
     private final Runnable mRenderPreviewTask = new Runnable() {
@@ -888,7 +890,53 @@ public final class SettingsActivity extends Activity {
         mStatusNoteView.setPadding(dp(6), dp(12), dp(6), 0);
         box.addView(mStatusNoteView);
 
+        box.addView(space(16));
+        box.addView(buildWatermarkFooter());
+
         return box;
+    }
+
+    private View buildWatermarkFooter() {
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.setGravity(Gravity.CENTER_HORIZONTAL);
+        footer.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF141519);
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), 0x1AFFFFFF);
+        footer.setBackground(bg);
+
+        TextView madeBy = new TextView(this);
+        madeBy.setText("Made by .Kyleus? (@kyleusdev)");
+        madeBy.setTextColor(0xAAFFFFFF);
+        madeBy.setTextSize(12f);
+        madeBy.setGravity(Gravity.CENTER);
+        madeBy.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        footer.addView(madeBy);
+
+        mWatermarkLinkView = new TextView(this);
+        mWatermarkLinkView.setText("github.com/kyleusdev  ↗");
+        mWatermarkLinkView.setTextColor(0xFF64D2FF);
+        mWatermarkLinkView.setTextSize(12.5f);
+        mWatermarkLinkView.setGravity(Gravity.CENTER);
+        mWatermarkLinkView.setTypeface(Typeface.MONOSPACE);
+        mWatermarkLinkView.setPadding(dp(8), dp(4), dp(8), dp(2));
+        footer.addView(mWatermarkLinkView);
+
+        footer.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://github.com/kyleusdev")));
+                } catch (Throwable ignored) {
+                    Toast.makeText(SettingsActivity.this,
+                            "https://github.com/kyleusdev", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        return footer;
     }
 
     private void syncAllControls(boolean updateTintHex, boolean updateBgHex) {
@@ -1022,6 +1070,12 @@ public final class SettingsActivity extends Activity {
         mApplyButton.setBackground(pillBg(0xFF000000 | accentRgb, dp(16)));
         int textColor = Tint.lum(0xFF000000 | accentRgb) > 155 ? 0xFF0B0C0F : Color.WHITE;
         mApplyButton.setTextColor(textColor);
+        if (mWatermarkLinkView != null) {
+            int linkCol = Tint.lum(0xFF000000 | accentRgb) < 110
+                    ? Tint.mix(accentRgb, 0xFFFFFF, 110)
+                    : accentRgb;
+            mWatermarkLinkView.setTextColor(0xFF000000 | linkCol);
+        }
     }
 
     private void schedulePreviewRender() {
